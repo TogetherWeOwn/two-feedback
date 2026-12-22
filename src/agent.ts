@@ -182,6 +182,7 @@ type AnswerRow = {
 	value: string | null;
 	picks: string;
 	note: string;
+	name: string | null;
 	is_owner: number;
 	is_confirmed: number;
 };
@@ -208,7 +209,7 @@ function readVersionResults(
 			from: who(row),
 			answer: version.options.find((option) => option.value === row.value)?.label ?? null,
 			picks: JSON.parse(row.picks) as string[],
-			note: row.note,
+			note: hideDetails(row.note, row.name),
 		})),
 	};
 }
@@ -223,6 +224,18 @@ const byDesign = (designs: Design[], answers: AnswerRow[], who: (row: AnswerRow)
 				.filter((version) => version.answers.length > 0),
 		}))
 		.filter((design) => design.versions.length > 0);
+
+/** Guests are asked to leave these out of what they write. Some won't. */
+function hideDetails(text: string, name: string | null) {
+	const names = (name ?? "").split(/\s+/).filter((part) => part.length > 2);
+	return names.reduce(
+		(rest, part) => rest.replace(new RegExp(`\\b${RegExp.escape(part)}\\b`, "g"), "[name]"),
+		text
+			.replace(/\S+@\S+\.\S+/g, "[email]")
+			.replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]")
+			.replace(/\+?\d[\d\s().-]{7,}\d/g, "[number]"),
+	);
+}
 
 /** Guests stay unnamed. Poppy needs to know what people think, not who they are. */
 function nameGuests() {
@@ -259,12 +272,12 @@ agent.get("/batches/:id", async (c) => {
 	if (!batch || !round) return c.json({ error: "No such batch" }, 404);
 	const [answers, notes] = await DB.batch([
 		DB.prepare(
-			`SELECT a.*, r.is_confirmed, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner FROM answers a
+			`SELECT a.*, p.name, r.is_confirmed, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner FROM answers a
 			JOIN responses r ON r.id = a.response_id LEFT JOIN people p ON p.id = r.person_id
 			WHERE r.batch_id = ? AND a.is_left_out = 0 ORDER BY is_owner DESC, r.id`,
 		).bind(batch.id),
 		DB.prepare(
-			`SELECT r.id AS response_id, r.note, r.owner_note, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner
+			`SELECT r.id AS response_id, r.note, r.owner_note, p.name, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner
 			FROM responses r LEFT JOIN people p ON p.id = r.person_id
 			WHERE r.batch_id = ? ORDER BY is_owner DESC, r.id`,
 		).bind(batch.id),
@@ -280,8 +293,8 @@ agent.get("/batches/:id", async (c) => {
 		people: rowsOf(notes).length,
 		notes: rowsOf<AnswerRow & { owner_note: string }>(notes).map((row) => ({
 			from: who(row),
-			note: row.note,
-			rickAdds: row.owner_note,
+			note: hideDetails(row.note, row.name),
+			rickAdds: hideDetails(row.owner_note, row.name),
 		})),
 		designs: byDesign(
 			[...here, ...moved.map(({ version, to }) => ({ current: to, older: [version] }))],

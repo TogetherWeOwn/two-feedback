@@ -62,6 +62,12 @@ CREATE TABLE people (
 	seen_at INTEGER NOT NULL
 );
 
+-- People who don't want invitations. It outlives the person, so it holds only a hash of the address.
+CREATE TABLE refusals (
+	email_hash TEXT PRIMARY KEY,
+	created_at INTEGER NOT NULL
+);
+
 CREATE TABLE invites (
 	round_id INTEGER NOT NULL REFERENCES rounds (id) ON DELETE CASCADE,
 	person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,
@@ -82,7 +88,6 @@ CREATE TABLE responses (
 	person_id INTEGER REFERENCES people (id) ON DELETE CASCADE,
 	session TEXT REFERENCES sessions (hash) ON DELETE SET NULL,
 	is_confirmed INTEGER NOT NULL DEFAULT 0,
-	wants_updates INTEGER NOT NULL DEFAULT 0,
 	note TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'approved', 'dismissed')),
 	approved_at INTEGER,
@@ -114,6 +119,7 @@ CREATE TABLE links (
 	person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,
 	response_id INTEGER REFERENCES responses (id) ON DELETE CASCADE,
 	path TEXT NOT NULL,
+	wants_updates INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL,
 	expires_at INTEGER NOT NULL
 );

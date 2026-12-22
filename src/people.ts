@@ -86,6 +86,21 @@ export async function findOrAddPerson(db: D1Database, email: string | null, name
 	return person;
 }
 
+export async function refuseInvites(db: D1Database, email: string) {
+	await db
+		.prepare("INSERT INTO refusals (email_hash, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING")
+		.bind(await sha256(email), Date.now())
+		.run();
+}
+
+export async function refusesInvites(db: D1Database, email: string) {
+	const row = await db
+		.prepare("SELECT 1 FROM refusals WHERE email_hash = ?")
+		.bind(await sha256(email))
+		.first();
+	return row !== null;
+}
+
 const LINK_LIFE = { confirm: 7 * DAY, signin: DAY / 24, invite: 60 * DAY };
 
 export async function makeLink(
@@ -93,15 +108,24 @@ export async function makeLink(
 	kind: keyof typeof LINK_LIFE,
 	personId: number,
 	path: string,
-	responseId: number | null = null,
+	asked: { responseId: number; wantsUpdates: boolean } | null = null,
 ) {
 	const token = newToken();
 	const now = Date.now();
 	await env.DB.prepare(
-		`INSERT INTO links (hash, kind, person_id, response_id, path, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO links (hash, kind, person_id, response_id, wants_updates, path, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 	)
-		.bind(await sha256(token), kind, personId, responseId, path, now, now + LINK_LIFE[kind])
+		.bind(
+			await sha256(token),
+			kind,
+			personId,
+			asked?.responseId ?? null,
+			Number(asked?.wantsUpdates ?? false),
+			path,
+			now,
+			now + LINK_LIFE[kind],
+		)
 		.run();
 	return `${env.SITE_URL}/in/${token}`;
 }

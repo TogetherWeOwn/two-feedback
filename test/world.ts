@@ -37,8 +37,8 @@ export const revision = (id: string, revises: string) =>
 const signing = await generateKeyPair("RS256", { extractable: true });
 const stranger = await generateKeyPair("RS256");
 
-const accessToken = (key: CryptoKey, audience: string) =>
-	new SignJWT({})
+const accessToken = (key: CryptoKey, audience: string, email?: string) =>
+	new SignJWT(email ? { email } : {})
 		.setProtectedHeader({ alg: "RS256", kid: "test" })
 		.setIssuer("https://access.test")
 		.setAudience(audience)
@@ -46,9 +46,11 @@ const accessToken = (key: CryptoKey, audience: string) =>
 		.sign(key);
 
 export const tokens = {
-	good: await accessToken(signing.privateKey, "test-audience"),
-	otherApp: await accessToken(signing.privateKey, "another-app"),
-	forged: await accessToken(stranger.privateKey, "test-audience"),
+	good: await accessToken(signing.privateKey, "test-audience", "Rick@example.com"),
+	otherApp: await accessToken(signing.privateKey, "another-app", "rick@example.com"),
+	forged: await accessToken(stranger.privateKey, "test-audience", "rick@example.com"),
+	someoneElse: await accessToken(signing.privateKey, "test-audience", "sam@example.com"),
+	nobody: await accessToken(signing.privateKey, "test-audience"),
 };
 
 /** One running site with its outside world: email, Turnstile, Access and Poppy. */
@@ -120,6 +122,7 @@ export function openWorld() {
 						name: "Sam",
 						email: "sam@example.com",
 						updates: false,
+						mayTakePart: true,
 						note: "",
 						answers: {},
 						turnstile: "token",
@@ -233,6 +236,7 @@ export type Given = {
 	name: string;
 	email: string;
 	updates: boolean;
+	mayTakePart: boolean;
 	note: string;
 	answers: Record<string, { value: string | null; picks: string[]; note: string }>;
 	turnstile: string;

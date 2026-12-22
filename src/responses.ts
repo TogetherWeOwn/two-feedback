@@ -11,6 +11,8 @@ export const Submission = z.strictObject({
 		.max(254)
 		.pipe(z.union([z.literal(""), z.email()])),
 	updates: z.boolean(),
+	/** The guest is an adult and lives where we can take feedback from. */
+	mayTakePart: z.boolean(),
 	note: z.string().trim().max(2000),
 	answers: z.record(
 		z.string(),
@@ -65,12 +67,12 @@ export async function saveResponse(
 		: "(round_id, session) WHERE is_confirmed = 0";
 	const response = await db
 		.prepare(
-			`INSERT INTO responses (round_id, person_id, session, is_confirmed, wants_updates, note,
+			`INSERT INTO responses (round_id, person_id, session, is_confirmed, note,
 				status, approved_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT ${conflict} DO UPDATE SET
 				person_id = excluded.person_id, session = excluded.session,
-				wants_updates = excluded.wants_updates, note = excluded.note,
+				note = excluded.note,
 				status = excluded.status, approved_at = excluded.approved_at,
 				batch_id = NULL, updated_at = excluded.updated_at
 			RETURNING id`,
@@ -80,7 +82,6 @@ export async function saveResponse(
 			person.id,
 			session,
 			Number(isConfirmed),
-			Number(submission.updates),
 			submission.note,
 			approved ? "approved" : "waiting",
 			approved ? now : null,
@@ -106,7 +107,11 @@ export async function saveResponse(
  * Marks a response as really from its person, with everything else that device sent under the
  * same address. An older confirmed response to the same round is replaced.
  */
-export async function confirmResponses(db: D1Database, responseId: number, personId: number) {
+export async function confirmResponses(
+	db: D1Database,
+	link: { response_id: number; person_id: number; wants_updates: number; created_at: number },
+) {
+	const { response_id: responseId, person_id: personId } = link;
 	const now = Date.now();
 	const same = `SELECT o.id FROM responses o JOIN responses t ON t.id = ?1
 		WHERE o.person_id = ?2 AND o.is_confirmed = 0 AND (o.id = t.id OR o.session = t.session)`;
@@ -114,11 +119,10 @@ export async function confirmResponses(db: D1Database, responseId: number, perso
 		db.prepare("UPDATE people SET email_confirmed_at = ? WHERE id = ?").bind(now, personId),
 		db
 			.prepare(
-				`UPDATE people SET updates_at = ?3 WHERE id = ?2 AND updates_at IS NULL
-				AND EXISTS (SELECT 1 FROM responses WHERE id = ?1 AND person_id = ?2 AND wants_updates = 1
-					AND updated_at > COALESCE(people.stopped_at, 0))`,
+				`UPDATE people SET updates_at = ?1 WHERE id = ?2 AND updates_at IS NULL
+				AND ?3 = 1 AND ?4 > COALESCE(stopped_at, 0)`,
 			)
-			.bind(responseId, personId, now),
+			.bind(now, personId, link.wants_updates, link.created_at),
 		db
 			.prepare(
 				`DELETE FROM responses WHERE person_id = ?2 AND is_confirmed = 1
@@ -186,7 +190,7 @@ export async function answersOf(
  */
 export const LATEST_ANSWERS = `SELECT * FROM (
 	SELECT a.version_id, a.value, a.picks, a.note, r.id AS response_id, r.is_confirmed,
-		COALESCE(p.name, 'Someone') AS name, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner,
+		p.name, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner,
 		COALESCE(p.is_trusted, 0) AS is_trusted,
 		ROW_NUMBER() OVER (
 			PARTITION BY a.version_id, COALESCE(r.person_id, -r.id)

@@ -60,6 +60,7 @@ A design is one entry, however many versions it has. Give the new version a `rev
 - The design appears only in the newest round that has it. Older rounds hide their card and link to the new one.
 - The card opens on the newest version. A row of small pictures above it opens the older ones.
 - Each version shows what changed and why, and has its own answers and note.
+- Whoever can open the round also sees the older versions, even when those come from a round only Rick can open. The dashboard says so before Rick opens it.
 
 Two questions in one round can't revise the same version. Alternatives that belong together are picks inside one question.
 

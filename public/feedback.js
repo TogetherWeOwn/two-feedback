@@ -356,13 +356,14 @@ function start(round) {
 				make("small", { textContent: `So we know which feedback is yours.${check}` }),
 			);
 		}
-		const adultLabel = make(
+		const mayTakePart = make("input", { type: "checkbox", required: Boolean(round.forWhom) });
+		const partLabel = make(
 			"label",
 			{ className: "check" },
-			make("input", { type: "checkbox", required: !me }),
-			"I'm 18 or older",
+			mayTakePart,
+			"I'm 18 or older and live outside the UK and Europe",
 		);
-		adultLabel.hidden = Boolean(me);
+		partLabel.hidden = !round.forWhom;
 		const updates = make("input", {
 			type: "checkbox",
 			checked: Boolean(me?.updates),
@@ -385,12 +386,12 @@ function start(round) {
 			make("h2", { textContent: "Send your feedback" }),
 			nameLabel,
 			emailLabel,
-			adultLabel,
+			partLabel,
 			updatesLabel,
 			make(
 				"small",
 				{},
-				"Rick and an AI helper read this to improve our work. The AI helper doesn't get your name or email address, so please leave personal details out of your answers. ",
+				"Rick and our AI helper review your feedback. Please leave personal details out of your answers and notes. ",
 				make("a", {
 					href: "/privacy",
 					target: "_blank",
@@ -418,6 +419,7 @@ function start(round) {
 				name: name.value.trim(),
 				email: email.value.trim(),
 				updates: updates.checked,
+				mayTakePart: mayTakePart.checked,
 			};
 			const result = await submitAll(who);
 			submit.disabled = false;

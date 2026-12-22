@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { hashOf, mediaPath, sendFile } from "./files.ts";
-import { COMPANY, day, Page, plural } from "./layout.tsx";
+import { COMPANY, day, FOR_WHOM, Page, plural } from "./layout.tsx";
 import { confirmMail, STOP, sendMail, signInMail } from "./mail.tsx";
 import {
 	DAY,
@@ -10,6 +10,7 @@ import {
 	isOn,
 	makeLink,
 	type Person,
+	refuseInvites,
 	sha256,
 	startSession,
 	type Viewer,
@@ -142,26 +143,26 @@ site.get("/", async (c) => {
 			</div>
 			{(kinds.length > 0 || viewer.session) && (
 				<p>
-					For people aged 18 or older. <a href="/privacy">What we do with your feedback</a>
+					For {FOR_WHOM}. <a href="/privacy">What we do with your feedback</a>
 				</p>
 			)}
 		</Page>,
 	);
 });
 
-// This page becomes public with the first round Rick opens, never before.
+// This page becomes public when Rick opens the first round or turns emails on, never before.
 site.get("/privacy", async (c) => {
 	const { session } = await viewerOf(c);
 	const open = await c.env.DB.prepare(
 		"SELECT 1 FROM rounds WHERE visibility <> 'private' LIMIT 1",
 	).first();
-	if (!session && !open) return c.notFound();
+	if (!session && !open && !(await isOn(c.env.DB, "emails"))) return c.notFound();
 	return c.html(
 		<Page title="What we do with your feedback" nav={<Nav />}>
 			<h1>What we do with your feedback</h1>
 			<p>
-				TWO Gaming LLC runs TWO Feedback. It's for people aged 18 or older. Please leave names,
-				contact details, anything sensitive and anything about children out of your answers.
+				TWO Gaming LLC runs TWO Feedback. For now, it's for {FOR_WHOM}. Please leave names, contact
+				details, anything sensitive and anything about children out of your answers.
 			</p>
 			<h2>What we keep</h2>
 			<ul>
@@ -178,9 +179,15 @@ site.get("/privacy", async (c) => {
 			<ul>
 				<li>Rick reads it to decide what to make and what to change.</li>
 				<li>
-					Poppy, our AI helper, works on it. Poppy gets your answers and notes without your name and
-					address, but what you write in a note can still show who you are. Poppy runs on Claude,
-					which Anthropic makes.
+					Poppy, our AI helper, uses Claude from Anthropic to review your answers, your notes and
+					Rick's comments. We leave out the name and email fields. We also take your name, email
+					addresses, phone numbers and links out of the notes and comments. Anything else written
+					there can still identify you.
+				</li>
+				<li>
+					Anthropic keeps what Poppy reads for 30 days to five years, depending on our settings, and
+					may use it to improve Claude. See{" "}
+					<a href="https://www.anthropic.com/legal/privacy">Anthropic's privacy policy</a>.
 				</li>
 				<li>
 					Cloudflare hosts this site, sends its emails and checks that you're a person. It sees your
@@ -195,7 +202,11 @@ site.get("/privacy", async (c) => {
 					invited you.
 				</li>
 				<li>We email you about new rounds only if you ask and confirm your address.</li>
-				<li>Every invitation and new-round email has a link that stops both.</li>
+				<li>
+					Every invitation and new-round email has a link that stops both. If you use it, we keep a
+					coded copy of your address, even after you delete your feedback, only so we don't invite
+					you again.
+				</li>
 			</ul>
 			<h2>How long we keep it</h2>
 			<ul>
@@ -208,7 +219,10 @@ site.get("/privacy", async (c) => {
 					We delete your feedback two years after you sent it. We delete your name and address two
 					years after your last feedback or invitation.
 				</li>
-				<li>Cloudflare keeps a backup for 30 days, so deleted things can stay there that long.</li>
+				<li>
+					Deleted information may remain recoverable in Cloudflare's database backups for up to 30
+					days.
+				</li>
 				<li>
 					Poppy's own notes about the work can keep what you wrote, without your name and address,
 					after you delete it.
@@ -220,8 +234,9 @@ site.get("/privacy", async (c) => {
 					A cookie remembers this browser for up to 180 days, so you can come back to your feedback.
 				</li>
 				<li>
-					Answers you haven't sent stay in this browser. Once they're a week old, we clear them the
-					next time you open a round. The name and address you typed stay until you close the tab.
+					Answers you haven't sent stay in this browser. We clear them the next time you open a
+					round, once you haven't changed any feedback of that type for a week. Anyone using this
+					browser may see them. The name and address you typed stay until you close the tab.
 				</li>
 				<li>
 					Using someone else's device? Press “Forget this browser” on{" "}
@@ -236,11 +251,6 @@ site.get("/privacy", async (c) => {
 				<li>
 					To get a copy, correct something or delete something you can't reach, tell Rick or write
 					to {COMPANY}.
-				</li>
-				<li>
-					In the UK or the EU: we use your feedback because you chose to send it, and you can change
-					your mind by deleting it. We keep it in North America. You can complain to your data
-					protection authority, which in the UK is the ICO.
 				</li>
 			</ul>
 			<p>
@@ -298,15 +308,13 @@ site.get("/you", async (c) => {
 					</button>
 				</form>
 			)}
-			{session && (
-				<form method="post" action="/you/forget" class="card stack">
-					<p>
-						On someone else's device? This clears your answers, name and address from this browser.
-						We keep the feedback you sent, so delete it first if you want it gone.
-					</p>
-					<button type="submit">Forget this browser</button>
-				</form>
-			)}
+			<form method="post" action="/you/forget" class="card stack">
+				<p>
+					On someone else's device? This clears your answers, name and address from this browser. We
+					keep the feedback you sent, so delete it first if you want it gone.
+				</p>
+				<button type="submit">Forget this browser</button>
+			</form>
 			{!person && <SignIn emails={emails} />}
 		</Page>,
 	);
@@ -346,9 +354,11 @@ site.post("/you/forget", async (c) => {
 /** Also keeps an older confirm link from turning the emails on again. */
 const stopUpdates = (db: D1Database, token: string) =>
 	db
-		.prepare("UPDATE people SET updates_at = NULL, stopped_at = ? WHERE stop_token = ?")
+		.prepare(
+			"UPDATE people SET updates_at = NULL, stopped_at = ? WHERE stop_token = ? RETURNING email",
+		)
 		.bind(Date.now(), token)
-		.run();
+		.first<{ email: string | null }>();
 
 site.get("/stop/:token", (c) =>
 	c.html(
@@ -363,11 +373,16 @@ site.get("/stop/:token", (c) =>
 );
 
 site.post("/stop/:token", async (c) => {
-	await stopUpdates(c.env.DB, c.req.param("token"));
+	const person = await stopUpdates(c.env.DB, c.req.param("token"));
+	if (person?.email) await refuseInvites(c.env.DB, person.email);
 	return c.html(
 		<Page title="Stopped" nav={<Nav />}>
 			<h1>Done.</h1>
-			<p>You won't get any more invitations or emails about new rounds.</p>
+			<p>
+				{person
+					? "You won't get any more invitations or emails about new rounds."
+					: "We don't have your address anymore."}
+			</p>
 		</Page>,
 	);
 });
@@ -419,7 +434,9 @@ type Link = {
 	kind: "confirm" | "signin" | "invite";
 	person_id: number;
 	response_id: number | null;
+	wants_updates: number;
 	path: string;
+	created_at: number;
 };
 
 const findLink = async (c: C, token: string) =>
@@ -449,7 +466,7 @@ site.get("/in/:token", async (c) => {
 				<button type="submit">{confirms ? "Confirm my feedback" : "Take a look"}</button>
 			</form>
 			<p>
-				For people aged 18 or older. <a href="/privacy">What we do with your feedback</a>
+				For {FOR_WHOM}. <a href="/privacy">What we do with your feedback</a>
 			</p>
 		</Page>,
 	);
@@ -464,7 +481,9 @@ site.post("/in/:token", async (c) => {
 			.bind(Date.now(), link.person_id)
 			.run();
 	}
-	if (link.response_id) await confirmResponses(c.env.DB, link.response_id, link.person_id);
+	if (link.response_id) {
+		await confirmResponses(c.env.DB, { ...link, response_id: link.response_id });
+	}
 	const { session } = await viewerOf(c);
 	await c.env.DB.prepare(
 		`DELETE FROM sessions WHERE hash = ?1
@@ -544,6 +563,7 @@ site.get("/api/round/:type/:slug", async (c) => {
 			updates: person.updates_at !== null,
 		},
 		emails,
+		forWhom: person?.is_owner ? null : FOR_WHOM,
 		turnstile: person ? null : c.env.TURNSTILE_SITE_KEY,
 	});
 });
@@ -559,7 +579,7 @@ async function askToConfirm(
 	if (!person.email || !(await isOn(c.env.DB, "emails"))) return false;
 	if (!(await mayMail(c.env.DB, person.id))) return false;
 	const path = `/${round.type}/${round.slug}/`;
-	const url = await makeLink(c.env, "confirm", person.id, path, responseId);
+	const url = await makeLink(c.env, "confirm", person.id, path, { responseId, wantsUpdates });
 	const to = { ...person, email: person.email };
 	return sendMail(c.env, to, confirmMail(round.title, url, wantsUpdates)).then(
 		() => true,
@@ -622,6 +642,9 @@ site.post("/api/round/:type/:slug", async (c) => {
 	}
 	if (answers.length === 0 && !given.data.note) {
 		return c.json({ error: "Answer at least one first." }, 400);
+	}
+	if (!given.data.mayTakePart && !viewer.person?.is_owner) {
+		return c.json({ error: `For now, this is for ${FOR_WHOM}.` }, 400);
 	}
 	if (!viewer.person) {
 		if (!given.data.email) return c.json({ error: "Add your email address." }, 400);

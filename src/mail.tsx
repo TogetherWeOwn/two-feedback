@@ -1,5 +1,5 @@
 import type { Child } from "hono/jsx";
-import { COMPANY } from "./layout.tsx";
+import { COMPANY, FOR_WHOM } from "./layout.tsx";
 
 export type Mail = {
 	subject: string;
@@ -37,8 +37,7 @@ export const inviteMail = (round: string, url: string): Mail => ({
 	subject: `What do you think of ${round}?`,
 	text: `Rick at Together We Own invited you to look at ${round} and say what you like and what you don't. It works on a phone, and you can stop whenever you want.`,
 	button: { label: "Take a look", url },
-	after:
-		"Rick gave us your address for this invitation. It's up to you whether you take part, and it's for people aged 18 or older. The link works for 60 days and is only for you, so please don't pass it on.",
+	after: `Rick gave us your address for this invitation. It's up to you whether you take part, and it's for ${FOR_WHOM}. The link works for 60 days and is only for you, so please don't pass it on.`,
 	canStop: true,
 });
 

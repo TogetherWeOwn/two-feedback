@@ -3,7 +3,7 @@ import { csrf } from "hono/csrf";
 import type { Child } from "hono/jsx";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { hashOf, sendFile } from "./files.ts";
-import { COMPANY, day, Page, plural, time } from "./layout.tsx";
+import { COMPANY, day, FOR_WHOM, Page, plural, time } from "./layout.tsx";
 import {
 	confirmMail,
 	inviteMail,
@@ -13,7 +13,16 @@ import {
 	sendMail,
 	signInMail,
 } from "./mail.tsx";
-import { findOrAddPerson, isOn, makeLink, newToken, type Person, rowsOf } from "./people.ts";
+import {
+	findOrAddPerson,
+	isOn,
+	makeLink,
+	newToken,
+	type Person,
+	refusesInvites,
+	rowsOf,
+	sha256,
+} from "./people.ts";
 import { deletePerson, LATEST_ANSWERS } from "./responses.ts";
 import type { Option } from "./round.ts";
 import {
@@ -33,9 +42,12 @@ export const admin = new Hono<App>();
 
 let keys: ReturnType<typeof createRemoteJWKSet> | undefined;
 
-/** Cloudflare Access signs every request it lets through. Nothing here answers without that. */
-async function isSignedIn(c: C) {
-	const { ACCESS_AUD, ACCESS_TEAM } = c.env;
+/**
+ * Cloudflare Access signs every request it lets through. Nothing here answers without that, and
+ * only for Rick, even if the Access rule ever lets someone else in.
+ */
+async function isRick(c: C) {
+	const { ACCESS_AUD, ACCESS_TEAM, OWNER_EMAIL_SHA256 } = c.env;
 	const token = c.req.header("cf-access-jwt-assertion");
 	if (!ACCESS_AUD || !token) return false;
 	keys ??= createRemoteJWKSet(new URL(`${ACCESS_TEAM}/cdn-cgi/access/certs`));
@@ -43,13 +55,15 @@ async function isSignedIn(c: C) {
 		issuer: ACCESS_TEAM,
 		audience: ACCESS_AUD,
 	}).then(
-		() => true,
+		async ({ payload }) =>
+			typeof payload.email === "string" &&
+			(await sha256(payload.email.toLowerCase())) === OWNER_EMAIL_SHA256,
 		() => false,
 	);
 }
 
 admin.use(async (c, next) => {
-	if (!(await isSignedIn(c))) return c.text("Sign in first.", 403);
+	if (!(await isRick(c))) return c.text("Sign in first.", 403);
 	c.header("cache-control", "private, no-store");
 	return next();
 });
@@ -345,7 +359,7 @@ type Vote = {
 	value: string | null;
 	picks: string;
 	note: string;
-	name: string;
+	name: string | null;
 	is_confirmed: number;
 };
 
@@ -396,7 +410,7 @@ const VersionResult = ({
 						const picks = JSON.parse(vote.picks) as string[];
 						return (
 							<p>
-								<strong>{vote.name}</strong>
+								<strong>{vote.name ?? "Someone"}</strong>
 								{!vote.is_confirmed && " (not confirmed)"}: {vote.note}
 								{picks.length > 0 && ` Favorites: ${picks.join(", ")}`}
 							</p>
@@ -425,6 +439,11 @@ admin.get("/rounds/:id", async (c) => {
 		isOn(DB, "emails"),
 	]);
 	const url = `${SITE_URL}/${round.type}/${round.slug}/`;
+	// A guest who can't open a newer round still finds its designs here, so those count too.
+	const older = [
+		...here.map((design) => design.current),
+		...moved.map(({ version }) => version),
+	].filter((version) => version.number > 1).length;
 	const best = here.toSorted(
 		(a, b) => liking(b.current, votes.results) - liking(a.current, votes.results),
 	);
@@ -452,9 +471,15 @@ admin.get("/rounds/:id", async (c) => {
 					<input type="checkbox" name="open" checked={round.is_open === 1} />
 					People can send feedback
 				</label>
+				{older > 0 && (
+					<small>
+						People who can open this round also see the earlier versions of{" "}
+						{plural(older, "design")}, even from a round set to “Only me”.
+					</small>
+				)}
 				<small>
 					Guests can also read <a href={`${SITE_URL}/privacy`}>what we do with their feedback</a>.
-					It's hidden while every round is set to “Only me”.
+					It's hidden while every round is set to “Only me” and emails are off.
 				</small>
 				<button type="submit">Save</button>
 			</form>
@@ -462,7 +487,7 @@ admin.get("/rounds/:id", async (c) => {
 				<h2>Invite someone</h2>
 				<p>
 					You get a personal link to send yourself. It opens this round without a password. Invite
-					people aged 18 or older only.
+					only {FOR_WHOM}.
 				</p>
 				<label class="stack">
 					Name
@@ -527,10 +552,24 @@ admin.post("/rounds/:id", async (c) => {
 	const form = await c.req.formData();
 	const visibility = String(form.get("visibility"));
 	if (!Object.hasOwn(WHO, visibility)) return c.text("Pick who can open it.", 400);
-	await c.env.DB.prepare("UPDATE rounds SET visibility = ?, is_open = ? WHERE id = ?")
-		.bind(visibility, Number(form.has("open")), c.req.param("id"))
-		.run();
-	return c.redirect(`/rounds/${c.req.param("id")}`, 303);
+	const { DB } = c.env;
+	const id = c.req.param("id");
+	const isOpen = form.has("open");
+	const writes = [
+		DB.prepare("UPDATE rounds SET visibility = ?, is_open = ? WHERE id = ?").bind(
+			visibility,
+			Number(isOpen),
+			id,
+		),
+	];
+	if (visibility === "private" || !isOpen) {
+		// Emails that haven't gone out yet would lead to a page nobody can use.
+		writes.push(
+			DB.prepare("DELETE FROM announcements WHERE round_id = ? AND sent_at IS NULL").bind(id),
+		);
+	}
+	await DB.batch(writes);
+	return c.redirect(`/rounds/${id}`, 303);
 });
 
 admin.post("/rounds/:id/invite", async (c) => {
@@ -550,8 +589,8 @@ admin.post("/rounds/:id/invite", async (c) => {
 		.bind(round.id, person.id, Date.now())
 		.run();
 	const url = await makeLink(c.env, "invite", person.id, `/${round.type}/${round.slug}/`);
-	const saidStop = person.stopped_at !== null && person.updates_at === null;
-	const isSent = form.has("send") && email !== "" && !saidStop && (await isOn(DB, "emails"));
+	const isRefused = email !== "" && (await refusesInvites(DB, email));
+	const isSent = form.has("send") && email !== "" && !isRefused && (await isOn(DB, "emails"));
 	if (isSent) await sendMail(c.env, { ...person, email }, inviteMail(round.title, url));
 	return c.html(
 		<Admin title={`A link for ${name}`}>
@@ -564,9 +603,10 @@ admin.post("/rounds/:id/invite", async (c) => {
 					Copy
 				</button>
 				{isSent && <p>We emailed it to {email} too.</p>}
-				{form.has("send") && saidStop && (
+				{isRefused && (
 					<p>
-						We didn't email it, because {name} asked us to stop. You can still send it yourself.
+						They asked us to stop invitations. Don't send this link unless they specifically ask for
+						another one.
 					</p>
 				)}
 				{round.visibility === "private" && (
@@ -737,7 +777,7 @@ admin.get("/settings", async (c) => {
 				<p>
 					{emails
 						? "Emails are on. They come from feedback@two.gg."
-						: "Emails are off. Nobody gets any email from this site. Turn them on when you're happy with the words below."}
+						: "Emails are off. Nobody gets any email from this site. Turn them on when you're happy with the words below. That also opens the page about what we do with people's feedback."}
 				</p>
 				<button type="submit" name="emails" value={emails ? "off" : "on"}>
 					{emails ? "Turn emails off" : "Turn emails on"}

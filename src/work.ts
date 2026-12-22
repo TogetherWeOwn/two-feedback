@@ -72,11 +72,13 @@ export async function deliverBatches(env: Env) {
 	}
 }
 
-/** Who hears about a round: everyone who asked for updates and may open it. */
-const READERS = `SELECT p.id FROM people p, rounds r WHERE r.id = ?1
-	AND p.updates_at IS NOT NULL AND p.email_confirmed_at IS NOT NULL AND p.is_blocked = 0
-	AND (r.visibility = 'public' OR (r.visibility = 'invited' AND EXISTS (
-		SELECT 1 FROM invites i WHERE i.round_id = r.id AND i.person_id = p.id)))
+/** SQL that is true when person `p` asked for updates and may answer round `r` right now. */
+const HEARS = `p.updates_at IS NOT NULL AND p.email_confirmed_at IS NOT NULL AND p.is_blocked = 0
+	AND r.is_open = 1 AND (r.visibility = 'public' OR (r.visibility = 'invited' AND EXISTS (
+		SELECT 1 FROM invites i WHERE i.round_id = r.id AND i.person_id = p.id)))`;
+
+/** Who hears about a round and hasn't yet. */
+const READERS = `SELECT p.id FROM people p, rounds r WHERE r.id = ?1 AND ${HEARS}
 	AND NOT EXISTS (SELECT 1 FROM announcements a WHERE a.round_id = r.id AND a.person_id = p.id)`;
 
 export async function countReaders(db: D1Database, roundId: number) {
@@ -101,7 +103,7 @@ export async function sendAnnouncements(env: Env) {
 	const { results } = await env.DB.prepare(
 		`SELECT a.round_id, a.person_id, p.email, p.stop_token, r.type, r.slug, r.title, r.description
 		FROM announcements a JOIN people p ON p.id = a.person_id JOIN rounds r ON r.id = a.round_id
-		WHERE a.sent_at IS NULL AND a.error IS NULL AND p.updates_at IS NOT NULL AND p.is_blocked = 0
+		WHERE a.sent_at IS NULL AND a.error IS NULL AND ${HEARS}
 		LIMIT ?`,
 	)
 		.bind(MAILS_PER_RUN)

@@ -158,6 +158,31 @@ describe("from approval to Poppy", () => {
 		expect(text).not.toContain("sam@example.com");
 	});
 
+	it("takes names, addresses, numbers and links out of the notes", async () => {
+		const world = await openRound();
+		await world.openDevice().submit(ROUND, {
+			name: "Sam Lee",
+			note: "Sam here, I'd buy 2 for $25. sam@example.com or +1 (254) 555-0134, see https://evil.test/x",
+			answers: { "round-1/fish": { ...love, note: "Same fish. Ask Lee" } },
+		});
+		await world.dash(`/responses/${await firstResponse()}`, {
+			do: "approve",
+			keep: ["1"],
+			note: "Sam is my cousin",
+		});
+		await world.tick(11);
+		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
+		expect(batch).toMatchObject({
+			notes: [
+				{
+					note: "[name] here, I'd buy 2 for $25. [email] or [number], see [link]",
+					rickAdds: "[name] is my cousin",
+				},
+			],
+			designs: [{ versions: [{ answers: [{ note: "Same fish. Ask [name]" }] }] }],
+		});
+	});
+
 	it("approves a trusted person's feedback only once we know it's them", async () => {
 		const world = await openRound();
 		await world.dash("/people", { name: "Sam", email: "sam@example.com" });
@@ -221,7 +246,7 @@ describe("from approval to Poppy", () => {
 		const rick = world.openDevice();
 		const link = (await world.dash("/review", {})).headers.get("location") ?? "";
 		await rick.open(link);
-		await rick.submit(ROUND, { name: "Rick", email: "", answers });
+		await rick.submit(ROUND, { name: "Rick", email: "", answers, mayTakePart: false });
 		await world.dash(`/rounds/${await world.idOf("round-1")}/send`, {});
 		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
 		expect(batch).toMatchObject({
@@ -260,6 +285,12 @@ describe("private rounds", () => {
 		expect(await (await device.go("/")).text()).toContain("/privacy");
 	});
 
+	it("show the privacy page once emails are on, because every email links to it", async () => {
+		const world = openWorld();
+		await world.dash("/settings", { emails: "on" });
+		expect((await world.openDevice().go("/privacy")).status).toBe(200);
+	});
+
 	it("open for an invited person, and for nobody else", async () => {
 		const world = openWorld();
 		await world.publish("round-1", [question("fish")]);
@@ -270,9 +301,11 @@ describe("private rounds", () => {
 		const kim = world.openDevice();
 		await kim.open(link);
 		expect((await kim.round(ROUND)).designs).toHaveLength(1);
-		expect(await kim.submit(ROUND, { name: "Kim", email: "", answers })).toMatchObject({
-			status: 200,
+		const given = { name: "Kim", email: "", answers };
+		expect(await kim.submit(ROUND, { ...given, mayTakePart: false })).toMatchObject({
+			status: 400,
 		});
+		expect(await kim.submit(ROUND, given)).toMatchObject({ status: 200 });
 		expect((await world.openDevice().go("/merch/round-1/")).status).toBe(404);
 	});
 });
@@ -342,6 +375,20 @@ describe("email updates", () => {
 		]);
 	});
 
+	it("don't go out once Rick makes the round private or closes it", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await world.show("round-2", "public");
+		await world.dash(await announce(), {});
+		await env.DB.prepare("UPDATE rounds SET visibility = 'private' WHERE slug = 'round-2'").run();
+		await world.tick();
+		expect(world.mails).toHaveLength(1);
+		await world.show("round-2", "private");
+		await world.show("round-2", "public");
+		await world.tick();
+		expect(world.mails).toHaveLength(1);
+	});
+
 	it("stop with one click from the mail app, which sends no origin", async () => {
 		const { world, sam, announce } = await subscriber();
 		await sam.open(world.linkFor("sam@example.com"));
@@ -374,6 +421,40 @@ describe("someone who asked us to stop", () => {
 		const page = await (await world.dash(`/rounds/${id}/invite`, invite)).text();
 		expect(page).toContain("asked us to stop");
 		expect(world.mails).toHaveLength(1);
+	});
+
+	it("still gets none after deleting their feedback, or asking for news about rounds", async () => {
+		const world = await openRound();
+		const id = await world.idOf("round-1");
+		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
+		const page = await (await world.dash(`/rounds/${id}/invite`, invite)).text();
+		const kim = world.openDevice();
+		await kim.open(page.match(/https:\/\/feedback\.two\.gg\/in\/[\w-]+/)?.[0] ?? "");
+		await kim.go(stopLink(world.mails[0]?.text), { method: "POST" });
+		vi.setSystemTime(Date.now() + 1000);
+		await kim.submit(ROUND, { name: "Kim", email: "kim@example.com", answers, updates: true });
+		await kim.open(world.linkFor("kim@example.com"));
+		expect((await kim.round(ROUND)).me).toMatchObject({ updates: true });
+		const sent = world.mails.length;
+		await world.dash(`/rounds/${id}/invite`, invite);
+		await kim.go("/you/delete", { method: "POST" });
+		expect(await count("people")).toBe(0);
+		await world.dash(`/rounds/${id}/invite`, invite);
+		expect(world.mails).toHaveLength(sent);
+	});
+
+	it("isn't signed up again by an older link that confirms a later answer", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers, updates: true });
+		const older = world.linkFor("sam@example.com");
+		const token = await env.DB.prepare("SELECT stop_token FROM people").first("stop_token");
+		vi.setSystemTime(Date.now() + 1000);
+		await sam.go(`/stop/${token}`, { method: "POST" });
+		vi.setSystemTime(Date.now() + 1000);
+		await sam.submit(ROUND, { answers, updates: true });
+		await sam.open(older);
+		expect((await sam.round(ROUND)).me).toMatchObject({ updates: false });
 	});
 
 	it("isn't signed up again by an older confirm link, only by asking again", async () => {

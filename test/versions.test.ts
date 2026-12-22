@@ -79,6 +79,8 @@ describe("a design with several versions", () => {
 		expect(await old.text()).toBe("round-1 img/fish.webp");
 		expect((await device.go("/merch/round-2/~/round-3/a3/image")).status).toBe(404);
 		expect((await device.go("/merch/round-1/img/fish.webp")).status).toBe(404);
+		const form = await (await world.dash(`/rounds/${await world.idOf("round-2")}`)).text();
+		expect(form).toContain("also see the earlier versions of 1 design,");
 	});
 });
 

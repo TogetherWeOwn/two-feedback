@@ -7,11 +7,12 @@ afterEach(() => {
 });
 
 describe("the dashboard", () => {
-	it("opens only with a token Cloudflare Access made for it", async () => {
+	it("opens only for Rick, with a token Cloudflare Access made for it", async () => {
 		const world = openWorld();
 		expect((await world.dash("/")).status).toBe(200);
-		expect((await world.dash("/", undefined, tokens.forged)).status).toBe(403);
-		expect((await world.dash("/", undefined, tokens.otherApp)).status).toBe(403);
+		for (const kind of ["forged", "otherApp", "someoneElse", "nobody"] as const) {
+			expect((await world.dash("/", undefined, tokens[kind])).status, kind).toBe(403);
+		}
 		const bare = await world.send(new Request(new URL("/people", env.ADMIN_URL)));
 		expect(bare.status).toBe(403);
 	});
