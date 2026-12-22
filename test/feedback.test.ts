@@ -16,8 +16,6 @@ async function openRound() {
 const count = async (table: string) =>
 	env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<number>("n");
 
-const firstResponse = () => env.DB.prepare("SELECT id FROM responses").first<number>("id");
-
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["Date"] });
 });
@@ -79,7 +77,7 @@ describe("sending feedback", () => {
 		const other = world.openDevice();
 		await other.submit(ROUND, { answers: { "round-1/fish": no } });
 		expect((await sam.round(ROUND)).mine.answers).toEqual(answers);
-		await world.approveAll();
+		await world.decide("approve");
 		expect(await (await world.agent(`/results/${ROUND}`)).json()).toMatchObject({
 			designs: [{ versions: [{ counts: { "I love it": 1, "Not for me": 0 } }] }],
 		});
@@ -129,11 +127,7 @@ describe("from approval to Poppy", () => {
 		expect(world.hooks).toEqual([]);
 
 		const lamp = await env.DB.prepare("SELECT id FROM versions WHERE key = 'lamp'").first("id");
-		await world.dash(`/responses/${await firstResponse()}`, {
-			do: "approve",
-			note: "Fix this one first",
-			keep: [String(lamp)],
-		});
+		await world.decide("approve", { note: "Fix this one first", keep: [String(lamp)] });
 		await world.tick(5);
 		expect(world.hooks).toEqual([]);
 		await world.tick(6);
@@ -165,10 +159,41 @@ describe("from approval to Poppy", () => {
 		const results = async () => (await world.agent(`/results/${ROUND}`)).text();
 		expect(await results()).not.toContain("Bigger teeth");
 		expect(JSON.parse(await results())).toMatchObject({ designs: [] });
-		await world.approveAll();
+		await world.decide("approve");
 		expect(await results()).toContain("Bigger teeth");
 		await sam.submit(ROUND, { answers: { "round-1/fish": { ...love, note: "Smaller teeth" } } });
 		expect(await results()).not.toContain("teeth");
+	});
+
+	it("never approves, trusts or dismisses something Rick hasn't read", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		const send = async (note: string) => {
+			vi.setSystemTime(Date.now() + 1000);
+			await sam.submit(ROUND, { answers: { "round-1/fish": { ...love, note } } });
+		};
+		await sam.submit(ROUND, { answers });
+		await sam.open(world.linkFor("sam@example.com"));
+		await send("Bigger teeth");
+		for (const action of ["approve", "trust", "dismiss"]) {
+			const press = await world.readFeedback();
+			await send(`Smaller teeth, not ${action}`);
+			const page = await press(action, { note: "Do it" });
+			expect(page.status).toBe(409);
+			expect(await page.text()).toContain("This feedback changed");
+		}
+		expect(
+			await env.DB.prepare(
+				`SELECT r.status, r.owner_note, p.is_trusted FROM responses r JOIN people p ON p.id = r.person_id`,
+			).all(),
+		).toMatchObject({ results: [{ status: "waiting", owner_note: "", is_trusted: 0 }] });
+		await world.tick(120);
+		expect(world.hooks).toEqual([]);
+
+		expect((await world.decide("approve")).status).toBe(303);
+		await world.tick(11);
+		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).text();
+		expect(batch).toContain("Smaller teeth, not dismiss");
 	});
 
 	it("takes names, addresses, numbers and links out of the notes", async () => {
@@ -178,11 +203,7 @@ describe("from approval to Poppy", () => {
 			note: "Sam here, I'd buy 2 for $25. sam@example.com or +1 (254) 555-0134, see https://evil.test/x",
 			answers: { "round-1/fish": { ...love, note: "Same fish. Ask Lee" } },
 		});
-		await world.dash(`/responses/${await firstResponse()}`, {
-			do: "approve",
-			keep: ["1"],
-			note: "Sam is my cousin",
-		});
+		await world.decide("approve", { note: "Sam is my cousin" });
 		await world.tick(11);
 		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
 		expect(batch).toMatchObject({
@@ -213,10 +234,12 @@ describe("from approval to Poppy", () => {
 		const sam = world.openDevice();
 		await sam.submit(ROUND, { answers });
 		await sam.open(world.linkFor("sam@example.com"));
-		await world.dash(`/responses/${await firstResponse()}`, { do: "trust" });
+		await world.decide("trust", { note: "About the first one" });
 		await sam.submit(ROUND, { answers: { "round-1/lamp": love } });
-		const { status } = (await env.DB.prepare("SELECT status FROM responses").first()) ?? {};
-		expect(status).toBe("approved");
+		expect(await env.DB.prepare("SELECT status, owner_note FROM responses").first()).toEqual({
+			status: "approved",
+			owner_note: "",
+		});
 	});
 
 	it("tries again when Poppy doesn't answer, and works on one batch per round", async () => {
@@ -224,10 +247,7 @@ describe("from approval to Poppy", () => {
 		await world.dash("/review", {});
 		world.outside.poppyAnswers = false;
 		await world.openDevice().submit(ROUND, { answers });
-		await world.dash(`/responses/${await firstResponse()}`, {
-			do: "approve",
-			keep: ["1"],
-		});
+		await world.decide("approve");
 		await world.tick(11);
 		expect(world.hooks).toHaveLength(0);
 		world.outside.poppyAnswers = true;
@@ -240,8 +260,7 @@ describe("from approval to Poppy", () => {
 			email: "alex@example.com",
 			answers,
 		});
-		const second = await env.DB.prepare("SELECT MAX(id) AS id FROM responses").first("id");
-		await world.dash(`/responses/${second}`, { do: "approve", keep: ["1"] });
+		await world.decide("approve");
 		await world.tick(90);
 		expect(world.hooks).toHaveLength(1);
 		const done = { state: "done", summary: "Made the fish bigger." };
@@ -331,7 +350,7 @@ describe("people Rick can't be sure about", () => {
 		await rick.submit(ROUND, { name: "Rick", email: "rick@example.com", answers });
 		await env.DB.prepare("DELETE FROM responses").run();
 		await world.openDevice().submit(ROUND, { name: "Rick", email: "rick@example.com", answers });
-		await world.dash(`/responses/${await firstResponse()}`, { do: "approve", keep: ["1"] });
+		await world.decide("approve");
 		await world.tick(11);
 		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
 		expect(batch).toMatchObject({ notes: [{ from: "Guest 1" }] });
@@ -598,7 +617,7 @@ describe("what the privacy page promises", () => {
 		vi.setSystemTime(new Date("2027-02-15T09:00:00Z"));
 		await world.tick();
 		expect(await count("people")).toBe(0);
-		await world.approveAll();
+		await world.decide("approve");
 		await world.tick(11);
 		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
 		expect(batch).toMatchObject({

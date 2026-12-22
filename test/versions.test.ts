@@ -45,7 +45,7 @@ describe("a design with several versions", () => {
 		const world = await threeRounds();
 		const answers = { "round-3/a3": love, "round-1/fish": no };
 		await world.openDevice().submit("merch/round-3", { answers });
-		await world.approveAll();
+		await world.decide("approve");
 		const results = await (await world.agent("/results/merch/round-3")).json();
 		expect(results).toMatchObject({
 			designs: [
@@ -93,7 +93,7 @@ describe("publishing", () => {
 			revision("a3", "round-2/angler"),
 			question("mug", { label: "A better name" }),
 		]);
-		await world.approveAll();
+		await world.decide("approve");
 		const results = await (await world.agent("/results/merch/round-3")).json();
 		expect(results).toMatchObject({
 			designs: [{ design: "A better name", versions: [{ counts: { "I love it": 1 } }] }],

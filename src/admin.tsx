@@ -156,6 +156,7 @@ const Answer = ({ given }: { given: Given }) => {
 
 const Response = ({ row, answers }: { row: Waiting; answers: Given[] }) => (
 	<form method="post" action={`/responses/${row.id}`} class="card stack">
+		<input type="hidden" name="read" value={String(row.updated_at)} />
 		<h2>
 			{row.name ?? "Someone"} on {row.title}
 		</h2>
@@ -289,31 +290,53 @@ admin.post("/responses/:id", async (c) => {
 	const id = Number(c.req.param("id"));
 	const form = await c.req.formData();
 	const action = form.get("do");
-	if (action === "dismiss") {
-		await DB.prepare("UPDATE responses SET status = 'dismissed' WHERE id = ?").bind(id).run();
-		return c.redirect("/", 303);
-	}
+	const read = Number(form.get("read"));
+	// Rick decides about what was on the page. A guest can send something else in the meantime.
+	const same = "id = ? AND updated_at = ? AND status = 'waiting'";
 	const keep = JSON.stringify(form.getAll("keep").map(Number));
-	const writes = [
-		DB.prepare(
-			`UPDATE answers SET is_left_out = version_id NOT IN (SELECT value FROM json_each(?))
-			WHERE response_id = ?`,
-		).bind(keep, id),
-		DB.prepare(
-			`UPDATE responses SET status = 'approved', approved_at = ?, owner_note = ?
-			WHERE id = ? AND status = 'waiting'`,
-		).bind(Date.now(), String(form.get("note") ?? "").trim(), id),
-	];
+	const writes =
+		action === "dismiss"
+			? []
+			: [
+					DB.prepare(
+						`UPDATE answers SET is_left_out = version_id NOT IN (SELECT value FROM json_each(?))
+						WHERE response_id = (SELECT id FROM responses WHERE ${same})`,
+					).bind(keep, id, read),
+				];
 	if (action === "trust") {
 		writes.push(
 			DB.prepare(
 				`UPDATE people SET is_trusted = 1 WHERE id =
-				(SELECT person_id FROM responses WHERE id = ? AND is_confirmed = 1)`,
-			).bind(id),
+				(SELECT person_id FROM responses WHERE ${same} AND is_confirmed = 1)`,
+			).bind(id, read),
 		);
 	}
-	await DB.batch(writes);
-	return c.redirect("/", 303);
+	const isDismissed = action === "dismiss";
+	const results = await DB.batch([
+		...writes,
+		DB.prepare(
+			`UPDATE responses SET status = ?, approved_at = ?, owner_note = ? WHERE ${same}`,
+		).bind(
+			isDismissed ? "dismissed" : "approved",
+			isDismissed ? null : Date.now(),
+			isDismissed ? "" : String(form.get("note") ?? "").trim(),
+			id,
+			read,
+		),
+	]);
+	if (results.at(-1)?.meta.changes) return c.redirect("/", 303);
+	return c.html(
+		<Admin title="This feedback changed">
+			<p>
+				It was changed, deleted or already handled after you opened the page. We didn't save your
+				choice.
+			</p>
+			<p>
+				<a href="/">See what's waiting now</a>
+			</p>
+		</Admin>,
+		409,
+	);
 });
 
 const WHO = {

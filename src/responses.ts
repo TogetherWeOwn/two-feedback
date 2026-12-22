@@ -65,41 +65,46 @@ export async function saveResponse(
 	const conflict = isConfirmed
 		? "(round_id, person_id) WHERE is_confirmed = 1"
 		: "(round_id, session) WHERE is_confirmed = 0";
-	const response = await db
-		.prepare(
-			`INSERT INTO responses (round_id, person_id, session, is_confirmed, note,
+	const mine = `SELECT id FROM responses WHERE round_id = ? AND ${
+		isConfirmed ? "person_id = ? AND is_confirmed = 1" : "session = ? AND is_confirmed = 0"
+	}`;
+	const owner = isConfirmed ? person.id : session;
+	// One batch, so the dashboard never shows a new time next to older answers.
+	const [saved] = await db.batch([
+		db
+			.prepare(
+				`INSERT INTO responses (round_id, person_id, session, is_confirmed, note,
 				status, approved_at, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT ${conflict} DO UPDATE SET
 				person_id = excluded.person_id, session = excluded.session,
 				note = excluded.note,
 				status = excluded.status, approved_at = excluded.approved_at,
-				batch_id = NULL, updated_at = excluded.updated_at
+				batch_id = NULL, owner_note = '', updated_at = excluded.updated_at
 			RETURNING id`,
-		)
-		.bind(
-			round.id,
-			person.id,
-			session,
-			Number(isConfirmed),
-			submission.note,
-			approved ? "approved" : "waiting",
-			approved ? now : null,
-			now,
-			now,
-		)
-		.first<{ id: number }>();
-	if (!response) throw new Error("The response was not saved");
-	await db.batch([
-		db.prepare("DELETE FROM answers WHERE response_id = ?").bind(response.id),
+			)
+			.bind(
+				round.id,
+				person.id,
+				session,
+				Number(isConfirmed),
+				submission.note,
+				approved ? "approved" : "waiting",
+				approved ? now : null,
+				now,
+				now,
+			),
+		db.prepare(`DELETE FROM answers WHERE response_id = (${mine})`).bind(round.id, owner),
 		db
 			.prepare(
 				`INSERT INTO answers (response_id, version_id, value, picks, note)
-				SELECT ?, value ->> 'version', value ->> 'value', value -> 'picks', value ->> 'note'
+				SELECT (${mine}), value ->> 'version', value ->> 'value', value -> 'picks', value ->> 'note'
 				FROM json_each(?)`,
 			)
-			.bind(response.id, JSON.stringify(answers)),
+			.bind(round.id, owner, JSON.stringify(answers)),
 	]);
+	const [response] = rowsOf<{ id: number }>(saved);
+	if (!response) throw new Error("The response was not saved");
 	return response.id;
 }
 

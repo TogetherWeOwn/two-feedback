@@ -208,15 +208,21 @@ export function openWorld() {
 	const show = async (slug: string, visibility: string) =>
 		dash(`/rounds/${await idOf(slug)}`, { visibility, open: "on" });
 
-	/** Rick approves everything that waits, and keeps every answer. */
-	async function approveAll() {
-		const { results } = await env.DB.prepare(
-			"SELECT response_id AS id, group_concat(version_id) AS keep FROM answers GROUP BY response_id",
-		).all<{ id: number; keep: string }>();
-		for (const { id, keep } of results) {
-			await dash(`/responses/${id}`, { do: "approve", keep: keep.split(",") });
-		}
+	/** Rick opens the dashboard now and presses a button under the first response later. */
+	async function readFeedback() {
+		const page = await (await dash("/")).text();
+		const card = page.split("<form").find((form) => form.includes('action="/responses/')) ?? "";
+		const valuesOf = (field: string) =>
+			[...card.matchAll(new RegExp(`name="${field}" value="([^"]*)"`, "g"))].map(
+				([, v]) => v ?? "",
+			);
+		const path = card.match(/action="([^"]*)"/)?.[1] ?? "/nothing-is-waiting";
+		return (action: string, given: { note?: string; keep?: string[] } = {}) =>
+			dash(path, { do: action, read: valuesOf("read"), keep: valuesOf("keep"), ...given });
 	}
+
+	const decide = async (action: string, given: { note?: string; keep?: string[] } = {}) =>
+		(await readFeedback())(action, given);
 
 	const tick = (minutesFromNow = 0) => {
 		vi.setSystemTime(Date.now() + minutesFromNow * 60_000);
@@ -238,7 +244,8 @@ export function openWorld() {
 		publish,
 		idOf,
 		show,
-		approveAll,
+		readFeedback,
+		decide,
 		tick,
 		linkFor,
 	};
