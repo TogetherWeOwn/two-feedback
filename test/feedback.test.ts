@@ -62,9 +62,12 @@ describe("sending feedback", () => {
 		});
 		const forged = await device.go("/you/delete", {
 			method: "POST",
-			headers: { "content-type": "application/x-www-form-urlencoded" },
+			headers: {
+				"content-type": "application/x-www-form-urlencoded",
+				origin: "https://evil.test",
+			},
 		});
-		expect(forged.status).toBe(200);
+		expect(forged.status).toBe(403);
 		expect(await count("responses")).toBe(0);
 	});
 
@@ -244,6 +247,17 @@ describe("private rounds", () => {
 		});
 	});
 
+	it("keep the privacy page hidden until Rick opens a round", async () => {
+		const world = openWorld();
+		await world.publish("round-1", [question("fish")]);
+		const device = world.openDevice();
+		expect((await device.go("/privacy")).status).toBe(404);
+		expect(await (await device.go("/")).text()).not.toContain("/privacy");
+		await world.show("round-1", "public");
+		expect((await device.go("/privacy")).status).toBe(200);
+		expect(await (await device.go("/")).text()).toContain("/privacy");
+	});
+
 	it("open for an invited person, and for nobody else", async () => {
 		const world = openWorld();
 		await world.publish("round-1", [question("fish")]);
@@ -258,6 +272,35 @@ describe("private rounds", () => {
 			status: 200,
 		});
 		expect((await world.openDevice().go("/merch/round-1/")).status).toBe(404);
+	});
+});
+
+describe("people Rick can't be sure about", () => {
+	it("doesn't call a guest Rick because they typed Rick's address", async () => {
+		const world = await openRound();
+		const rick = world.openDevice();
+		await rick.open((await world.dash("/review", {})).headers.get("location") ?? "");
+		await rick.submit(ROUND, { name: "Rick", email: "rick@example.com", answers });
+		await env.DB.prepare("DELETE FROM responses").run();
+		await world.openDevice().submit(ROUND, { name: "Rick", email: "rick@example.com", answers });
+		await world.dash(`/responses/${await firstResponse()}`, { do: "approve", keep: ["1"] });
+		await world.tick(11);
+		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
+		expect(batch).toMatchObject({ notes: [{ from: "Guest 1" }] });
+		expect(batch).toMatchObject({ designs: [{ versions: [{ answers: [{ from: "Guest 1" }] }] }] });
+	});
+
+	it("closes private rounds to someone Rick blocks", async () => {
+		const world = await openRound();
+		const id = await world.idOf("round-1");
+		await world.show("round-1", "invited");
+		const page = await (await world.dash(`/rounds/${id}/invite`, { name: "Kim" })).text();
+		const kim = world.openDevice();
+		await kim.open(page.match(/https:\/\/feedback\.two\.gg\/in\/[\w-]+/)?.[0] ?? "");
+		expect((await kim.go("/merch/round-1/")).status).toBe(200);
+		const person = await env.DB.prepare("SELECT id FROM people WHERE name = 'Kim'").first("id");
+		await world.dash(`/people/${person}`, { do: "block" });
+		expect((await kim.go("/merch/round-1/")).status).toBe(404);
 	});
 });
 

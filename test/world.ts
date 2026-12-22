@@ -103,7 +103,7 @@ export function openWorld() {
 		const go = async (path: string, init: RequestInit = {}) => {
 			const headers = new Headers(init.headers);
 			if (cookie) headers.set("cookie", cookie);
-			if (init.method) headers.set("origin", env.SITE_URL);
+			if (init.method && !headers.has("origin")) headers.set("origin", env.SITE_URL);
 			const response = await send(new Request(new URL(path, env.SITE_URL), { ...init, headers }));
 			const set = response.headers.get("set-cookie");
 			if (set) cookie = set.split(";")[0] ?? "";

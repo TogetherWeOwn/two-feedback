@@ -46,5 +46,5 @@ jobs:
       - run: pnpm wrangler deploy
       # The site answers, and the dashboard refuses anyone who hasn't signed in.
       - run: |
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --output /dev/null https://feedback.two.gg/
+          curl --fail --silent --show-error --retry 20 --retry-delay 15 --retry-all-errors --output /dev/null https://feedback.two.gg/
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' https://feedback-admin.two.gg/)" = 302

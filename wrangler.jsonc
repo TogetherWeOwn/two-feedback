@@ -15,7 +15,7 @@
 		{
 			"binding": "DB",
 			"database_name": "two-feedback",
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "bdbc5929-2f3c-4798-9f6f-67b771ff4b7a",
 			"migrations_dir": "migrations"
 		}
 	],
@@ -33,8 +33,8 @@
 		"SITE_URL": "https://feedback.two.gg",
 		"ADMIN_URL": "https://feedback-admin.two.gg",
 		"ACCESS_TEAM": "https://green-cake-2f02.cloudflareaccess.com",
-		"ACCESS_AUD": "",
-		"TURNSTILE_SITE_KEY": "",
+		"ACCESS_AUD": "b77c366637eab394438dad29702a281b6803f3f2f4a857d93378feb1222e6d14",
+		"TURNSTILE_SITE_KEY": "0x4AAAAAAG9BODZTYAj0MwfW",
 		"AGENT_KEY_SHA256": "ff9635cce0ac4670af27fedec2fa6cfb96c4128e74a0e7fc2df6783f1f1b7e76"
 	},
 	"secrets": { "required": ["TURNSTILE_SECRET", "POPPY_WEBHOOK"] }

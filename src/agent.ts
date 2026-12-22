@@ -259,12 +259,12 @@ agent.get("/batches/:id", async (c) => {
 	if (!batch || !round) return c.json({ error: "No such batch" }, 404);
 	const [answers, notes] = await DB.batch([
 		DB.prepare(
-			`SELECT a.*, r.is_confirmed, COALESCE(p.is_owner, 0) AS is_owner FROM answers a
+			`SELECT a.*, r.is_confirmed, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner FROM answers a
 			JOIN responses r ON r.id = a.response_id LEFT JOIN people p ON p.id = r.person_id
 			WHERE r.batch_id = ? AND a.is_left_out = 0 ORDER BY is_owner DESC, r.id`,
 		).bind(batch.id),
 		DB.prepare(
-			`SELECT r.id AS response_id, r.note, r.owner_note, COALESCE(p.is_owner, 0) AS is_owner
+			`SELECT r.id AS response_id, r.note, r.owner_note, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner
 			FROM responses r LEFT JOIN people p ON p.id = r.person_id
 			WHERE r.batch_id = ? ORDER BY is_owner DESC, r.id`,
 		).bind(batch.id),

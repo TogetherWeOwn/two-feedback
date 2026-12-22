@@ -45,7 +45,8 @@ export type Version = Omit<VersionRow, "media" | "options" | "picks" | "is_visib
 /** SQL that is true when the viewer may open round `r`. It takes two bindings from `sees`. */
 const VISIBLE = `(r.visibility = 'public' OR ?1 = 1
 	OR (r.visibility = 'invited' AND EXISTS (
-		SELECT 1 FROM invites i WHERE i.round_id = r.id AND i.person_id = ?2)))`;
+		SELECT 1 FROM invites i JOIN people p ON p.id = i.person_id
+		WHERE i.round_id = r.id AND i.person_id = ?2 AND p.is_blocked = 0)))`;
 
 const sees = (viewer: Viewer) => [viewer.person?.is_owner ?? 0, viewer.person?.id ?? 0] as const;
 

@@ -185,7 +185,7 @@ export async function answersOf(
  */
 export const LATEST_ANSWERS = `SELECT * FROM (
 	SELECT a.version_id, a.value, a.picks, a.note, r.id AS response_id, r.is_confirmed,
-		COALESCE(p.name, 'Someone') AS name, COALESCE(p.is_owner, 0) AS is_owner,
+		COALESCE(p.name, 'Someone') AS name, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner,
 		COALESCE(p.is_trusted, 0) AS is_trusted,
 		ROW_NUMBER() OVER (
 			PARTITION BY a.version_id, COALESCE(r.person_id, -r.id)

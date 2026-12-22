@@ -139,15 +139,23 @@ site.get("/", async (c) => {
 					);
 				})}
 			</div>
-			<p>
-				<a href="/privacy">What we do with your feedback</a>
-			</p>
+			{(kinds.length > 0 || viewer.session) && (
+				<p>
+					<a href="/privacy">What we do with your feedback</a>
+				</p>
+			)}
 		</Page>,
 	);
 });
 
-site.get("/privacy", (c) =>
-	c.html(
+// This page becomes public with the first round Rick opens, never before.
+site.get("/privacy", async (c) => {
+	const { session } = await viewerOf(c);
+	const open = await c.env.DB.prepare(
+		"SELECT 1 FROM rounds WHERE visibility <> 'private' LIMIT 1",
+	).first();
+	if (!session && !open) return c.notFound();
+	return c.html(
 		<Page title="What we do with your feedback" nav={<Nav />}>
 			<h1>What we do with your feedback</h1>
 			<ul>
@@ -174,8 +182,8 @@ site.get("/privacy", (c) =>
 				This page adds to the <a href="https://togetherweown.com/privacy">TWO privacy policy</a>.
 			</p>
 		</Page>,
-	),
-);
+	);
+});
 
 site.get("/you", async (c) => {
 	const viewer = await viewerOf(c);

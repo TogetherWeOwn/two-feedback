@@ -444,6 +444,10 @@ admin.get("/rounds/:id", async (c) => {
 					<input type="checkbox" name="open" checked={round.is_open === 1} />
 					People can send feedback
 				</label>
+				<small>
+					Guests can also read <a href={`${SITE_URL}/privacy`}>what we do with their feedback</a>.
+					It's hidden while every round is set to “Only me”.
+				</small>
 				<button type="submit">Save</button>
 			</form>
 			<form method="post" action={`/rounds/${round.id}/invite`} class="card stack">
