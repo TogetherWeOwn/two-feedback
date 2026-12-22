@@ -1,0 +1,47 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "two-feedback",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": false,
+	"preview_urls": false,
+	// Logs of each request would keep guests' IP addresses, so only errors are logged.
+	"observability": {
+		"enabled": true,
+		"redact_query_string": true,
+		"logs": { "invocation_logs": false }
+	},
+	"routes": [
+		{ "pattern": "feedback.two.gg", "custom_domain": true },
+		{ "pattern": "feedback-admin.two.gg", "custom_domain": true }
+	],
+	"assets": { "directory": "./public" },
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "two-feedback",
+			"database_id": "bdbc5929-2f3c-4798-9f6f-67b771ff4b7a",
+			"migrations_dir": "migrations"
+		}
+	],
+	"r2_buckets": [{ "binding": "MEDIA", "bucket_name": "two-feedback-media" }],
+	"send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["feedback@two.gg"] }],
+	"ratelimits": [
+		{
+			"name": "SUBMITS",
+			"namespace_id": "3701",
+			"simple": { "limit": 20, "period": 60 }
+		}
+	],
+	"triggers": { "crons": ["*/5 * * * *"] },
+	"vars": {
+		"SITE_URL": "https://feedback.two.gg",
+		"ADMIN_URL": "https://feedback-admin.two.gg",
+		"ACCESS_TEAM": "https://green-cake-2f02.cloudflareaccess.com",
+		"ACCESS_AUD": "b77c366637eab394438dad29702a281b6803f3f2f4a857d93378feb1222e6d14",
+		"OWNER_EMAIL_SHA256": "959882f14091dad349e425c66a6c02f560b8aa21b13aa38e8aa6fba0a27041a1",
+		"TURNSTILE_SITE_KEY": "0x4AAAAAAG9BODZTYAj0MwfW",
+		"AGENT_KEY_SHA256": "ff9635cce0ac4670af27fedec2fa6cfb96c4128e74a0e7fc2df6783f1f1b7e76"
+	},
+	"secrets": { "required": ["TURNSTILE_SECRET", "POPPY_WEBHOOK"] }
+}
