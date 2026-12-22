@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { hashOf, mediaPath, sendFile } from "./files.ts";
-import { COMPANY, day, FOR_WHOM, Page, plural } from "./layout.tsx";
+import { day, FOR_WHOM, Page, plural } from "./layout.tsx";
 import { confirmMail, STOP, sendMail, signInMail } from "./mail.tsx";
 import {
 	DAY,
@@ -250,8 +250,8 @@ site.get("/privacy", async (c) => {
 					You can see and delete what you sent on <a href="/you">Your feedback</a>.
 				</li>
 				<li>
-					To get a copy, correct something or delete something you can't reach, tell Rick or write
-					to {COMPANY}.
+					To get a copy, correct something or delete something you can't reach, tell Rick or email{" "}
+					<a href="mailto:legal@two.gg">legal@two.gg</a>.
 				</li>
 			</ul>
 			<p>
