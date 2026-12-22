@@ -58,6 +58,7 @@ export const OWNER: Viewer = {
 		name: "",
 		email_confirmed_at: null,
 		updates_at: null,
+		stopped_at: null,
 		stop_token: "",
 		is_owner: 1,
 		is_trusted: 1,

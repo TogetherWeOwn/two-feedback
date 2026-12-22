@@ -3,8 +3,16 @@ import { csrf } from "hono/csrf";
 import type { Child } from "hono/jsx";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { hashOf, sendFile } from "./files.ts";
-import { day, Page, plural, time } from "./layout.tsx";
-import { confirmMail, inviteMail, type Mail, newRoundMail, sendMail, signInMail } from "./mail.tsx";
+import { COMPANY, day, Page, plural, time } from "./layout.tsx";
+import {
+	confirmMail,
+	inviteMail,
+	type Mail,
+	newRoundMail,
+	STOP,
+	sendMail,
+	signInMail,
+} from "./mail.tsx";
 import { findOrAddPerson, isOn, makeLink, newToken, type Person, rowsOf } from "./people.ts";
 import { deletePerson, LATEST_ANSWERS } from "./responses.ts";
 import type { Option } from "./round.ts";
@@ -452,7 +460,10 @@ admin.get("/rounds/:id", async (c) => {
 			</form>
 			<form method="post" action={`/rounds/${round.id}/invite`} class="card stack">
 				<h2>Invite someone</h2>
-				<p>You get a personal link to send yourself. It opens this round without a password.</p>
+				<p>
+					You get a personal link to send yourself. It opens this round without a password. Invite
+					people aged 18 or older only.
+				</p>
 				<label class="stack">
 					Name
 					<input name="name" required maxlength={80} autocomplete="off" />
@@ -464,7 +475,7 @@ admin.get("/rounds/:id", async (c) => {
 				{emails && (
 					<label class="choice">
 						<input type="checkbox" name="send" />
-						Email the invitation too
+						Email it too. Only tick this if they said you can
 					</label>
 				)}
 				<button type="submit">Make the link</button>
@@ -539,8 +550,9 @@ admin.post("/rounds/:id/invite", async (c) => {
 		.bind(round.id, person.id, Date.now())
 		.run();
 	const url = await makeLink(c.env, "invite", person.id, `/${round.type}/${round.slug}/`);
-	const isSent = form.has("send") && email !== "" && (await isOn(DB, "emails"));
-	if (isSent) await sendMail(c.env, email, inviteMail(round.title, url));
+	const saidStop = person.stopped_at !== null && person.updates_at === null;
+	const isSent = form.has("send") && email !== "" && !saidStop && (await isOn(DB, "emails"));
+	if (isSent) await sendMail(c.env, { ...person, email }, inviteMail(round.title, url));
 	return c.html(
 		<Admin title={`A link for ${name}`}>
 			<div class="card stack">
@@ -552,6 +564,11 @@ admin.post("/rounds/:id/invite", async (c) => {
 					Copy
 				</button>
 				{isSent && <p>We emailed it to {email} too.</p>}
+				{form.has("send") && saidStop && (
+					<p>
+						We didn't email it, because {name} asked us to stop. You can still send it yourself.
+					</p>
+				)}
 				{round.visibility === "private" && (
 					<p>
 						It won't open yet. This round is set to “Only me”.{" "}
@@ -705,6 +722,9 @@ const Preview = ({ mail }: { mail: Mail }) => (
 		<span>{mail.text}</span>
 		<span>[{mail.button.label}]</span>
 		<span>{mail.after}</span>
+		{mail.canStop && <span>[{STOP}]</span>}
+		<span>[What we do with your feedback]</span>
+		<span>{COMPANY}</span>
 	</div>
 );
 

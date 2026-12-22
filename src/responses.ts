@@ -115,7 +115,8 @@ export async function confirmResponses(db: D1Database, responseId: number, perso
 		db
 			.prepare(
 				`UPDATE people SET updates_at = ?3 WHERE id = ?2 AND updates_at IS NULL
-				AND EXISTS (SELECT 1 FROM responses WHERE id = ?1 AND person_id = ?2 AND wants_updates = 1)`,
+				AND EXISTS (SELECT 1 FROM responses WHERE id = ?1 AND person_id = ?2 AND wants_updates = 1
+					AND updated_at > COALESCE(people.stopped_at, 0))`,
 			)
 			.bind(responseId, personId, now),
 		db

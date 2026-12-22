@@ -1,5 +1,7 @@
 import type { Child } from "hono/jsx";
 
+export const COMPANY = "TWO Gaming LLC, 709 Stewart St, Killeen, TX 76541, USA";
+
 export const Page = ({ title, nav, children }: { title: string; nav: Child; children: Child }) => (
 	<html lang="en">
 		<head>

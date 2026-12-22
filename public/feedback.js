@@ -73,17 +73,27 @@ function sealed(...children) {
 	return host;
 }
 
-const drafts = { answers: {}, notes: {}, me: null };
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+const drafts = { answers: {}, notes: {}, savedAt: 0 };
+
+/** What someone typed about themselves. It lasts until they close the tab. */
+let typed = null;
 
 function readDrafts() {
 	try {
+		for (const key of Object.keys(localStorage).filter((key) => key.startsWith("feedback/"))) {
+			const { savedAt } = JSON.parse(localStorage.getItem(key));
+			if (savedAt < Date.now() - WEEK) localStorage.removeItem(key);
+		}
 		Object.assign(drafts, JSON.parse(localStorage.getItem(STORE)));
+		typed = JSON.parse(sessionStorage.getItem("feedback/me"));
 	} catch {
 		// Private windows can refuse storage. Answers then live until the page closes.
 	}
 }
 
 function writeDrafts() {
+	drafts.savedAt = Date.now();
 	try {
 		localStorage.setItem(STORE, JSON.stringify(drafts));
 	} catch {
@@ -326,8 +336,8 @@ function start(round) {
 
 	function openDialog() {
 		const { me } = round;
-		const known = me ?? drafts.me ?? { name: "", email: "", updates: false };
-		const [nameLabel, name] = field("Your name", {
+		const known = me ?? typed ?? { name: "", email: "", updates: false };
+		const [nameLabel, name] = field("Your name or nickname", {
 			value: known.name,
 			required: true,
 			maxLength: 80,
@@ -340,6 +350,19 @@ function start(round) {
 			autocomplete: "email",
 		});
 		emailLabel.hidden = Boolean(me?.email);
+		if (!me) {
+			const check = round.emails ? " We'll email you to check it's you." : "";
+			emailLabel.append(
+				make("small", { textContent: `So we know which feedback is yours.${check}` }),
+			);
+		}
+		const adultLabel = make(
+			"label",
+			{ className: "check" },
+			make("input", { type: "checkbox", required: !me }),
+			"I'm 18 or older",
+		);
+		adultLabel.hidden = Boolean(me);
 		const updates = make("input", {
 			type: "checkbox",
 			checked: Boolean(me?.updates),
@@ -348,7 +371,7 @@ function start(round) {
 			"label",
 			{ className: "check" },
 			updates,
-			"Email me when there's something new to look at",
+			"Email me when there's a new round. I can stop these at any time.",
 		);
 		updatesLabel.hidden = !round.emails;
 		const problem = make("p", { role: "alert" });
@@ -362,11 +385,12 @@ function start(round) {
 			make("h2", { textContent: "Send your feedback" }),
 			nameLabel,
 			emailLabel,
+			adultLabel,
 			updatesLabel,
 			make(
 				"small",
 				{},
-				"We use this to decide what to make and what to change. An AI helper reads your answers and notes, never your name or email address. ",
+				"Rick and an AI helper read this to improve our work. The AI helper doesn't get your name or email address, so please leave personal details out of your answers. ",
 				make("a", {
 					href: "/privacy",
 					target: "_blank",
@@ -477,8 +501,13 @@ function start(round) {
 		round.mine = { answers, note: noteNow(), sent: true };
 		for (const { ref } of versions) delete drafts.answers[ref];
 		delete drafts.notes[slug];
-		drafts.me = { ...who, updates: false };
 		writeDrafts();
+		typed = { name: who.name, email: who.email };
+		try {
+			sessionStorage.setItem("feedback/me", JSON.stringify(typed));
+		} catch {
+			// See readDrafts.
+		}
 		paint();
 		return result;
 	}

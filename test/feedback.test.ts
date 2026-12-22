@@ -251,7 +251,9 @@ describe("private rounds", () => {
 		const world = openWorld();
 		await world.publish("round-1", [question("fish")]);
 		const device = world.openDevice();
-		expect((await device.go("/privacy")).status).toBe(404);
+		const hidden = await device.go("/privacy");
+		expect(hidden.status).toBe(404);
+		expect(await hidden.text()).toContain("See what&#39;s open");
 		expect(await (await device.go("/")).text()).not.toContain("/privacy");
 		await world.show("round-1", "public");
 		expect((await device.go("/privacy")).status).toBe(200);
@@ -359,6 +361,36 @@ describe("email updates", () => {
 	});
 });
 
+describe("someone who asked us to stop", () => {
+	const stopLink = (text = "") => text.match(/https:\S+\/stop\/\S+/)?.[0] ?? "";
+
+	it("gets no more invitations by email, and Rick is told", async () => {
+		const world = await openRound();
+		const id = await world.idOf("round-1");
+		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
+		await world.dash(`/rounds/${id}/invite`, invite);
+		expect(world.mails[0]?.text).toContain("709 Stewart St");
+		await world.openDevice().go(stopLink(world.mails[0]?.text), { method: "POST" });
+		const page = await (await world.dash(`/rounds/${id}/invite`, invite)).text();
+		expect(page).toContain("asked us to stop");
+		expect(world.mails).toHaveLength(1);
+	});
+
+	it("isn't signed up again by an older confirm link, only by asking again", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers, updates: true });
+		const older = world.linkFor("sam@example.com");
+		const token = await env.DB.prepare("SELECT stop_token FROM people").first("stop_token");
+		vi.setSystemTime(Date.now() + 1000);
+		await sam.go(`/stop/${token}`, { method: "POST" });
+		await sam.open(older);
+		expect((await sam.round(ROUND)).me).toMatchObject({ updates: false });
+		await sam.submit(ROUND, { answers, updates: true });
+		expect((await sam.round(ROUND)).me).toMatchObject({ updates: true });
+	});
+});
+
 describe("what the privacy page promises", () => {
 	it("deletes everything a person sent when they ask", async () => {
 		const world = await openRound();
@@ -385,7 +417,8 @@ describe("what the privacy page promises", () => {
 
 	it("forgets an unconfirmed address after 30 days and keeps the answers", async () => {
 		const world = await openRound();
-		await world.openDevice().submit(ROUND, { answers });
+		const device = world.openDevice();
+		await device.submit(ROUND, { answers });
 		vi.setSystemTime(new Date("2027-01-15T09:00:00Z"));
 		await world.tick();
 		expect(await count("people")).toBe(1);
@@ -393,5 +426,33 @@ describe("what the privacy page promises", () => {
 		await world.tick();
 		expect(await count("people")).toBe(0);
 		expect(await count("answers")).toBe(1);
+		await device.go("/you/delete", { method: "POST" });
+		expect(await count("answers")).toBe(0);
+	});
+
+	it("deletes feedback after two years, also when it has no person anymore", async () => {
+		const world = await openRound();
+		await world.openDevice().submit(ROUND, { answers });
+		vi.setSystemTime(new Date("2027-02-15T09:00:00Z"));
+		await world.tick();
+		const kim = world.openDevice();
+		await kim.submit(ROUND, { name: "Kim", email: "kim@example.com", answers });
+		await kim.open(world.linkFor("kim@example.com"));
+		vi.setSystemTime(new Date("2028-12-30T09:00:00Z"));
+		await world.tick();
+		expect([await count("people"), await count("responses")]).toEqual([1, 1]);
+		vi.setSystemTime(new Date("2029-02-20T09:00:00Z"));
+		await world.tick();
+		expect([await count("people"), await count("answers")]).toEqual([0, 0]);
+	});
+
+	it("forgets a shared browser and keeps the feedback", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers });
+		const page = await (await sam.go("/you/forget", { method: "POST" })).text();
+		expect(page).toContain("/forget.js");
+		expect((await sam.round(ROUND)).mine.sent).toBe(false);
+		expect([await count("sessions"), await count("answers")]).toEqual([0, 1]);
 	});
 });

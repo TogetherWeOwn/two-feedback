@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 export const DAY = 24 * 60 * 60 * 1000;
 const SESSION_LIFE = 180 * DAY;
@@ -11,6 +11,7 @@ export type Person = {
 	name: string;
 	email_confirmed_at: number | null;
 	updates_at: number | null;
+	stopped_at: number | null;
 	stop_token: string;
 	is_owner: number;
 	is_trusted: number;
@@ -64,6 +65,12 @@ export async function startSession(c: Context<{ Bindings: Env }>, personId: numb
 		maxAge: SESSION_LIFE / 1000,
 	});
 	return hash;
+}
+
+/** Makes this browser a stranger again. What it sent stays, without a way back from here. */
+export async function endSession(c: Context<{ Bindings: Env }>, session: string | null) {
+	await c.env.DB.prepare("DELETE FROM sessions WHERE hash = ?").bind(session).run();
+	deleteCookie(c, COOKIE, { path: "/", secure: true });
 }
 
 export async function findOrAddPerson(db: D1Database, email: string | null, name: string) {

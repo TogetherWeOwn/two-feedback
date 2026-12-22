@@ -53,6 +53,7 @@ CREATE TABLE people (
 	name TEXT NOT NULL,
 	email_confirmed_at INTEGER,
 	updates_at INTEGER,
+	stopped_at INTEGER,
 	stop_token TEXT NOT NULL UNIQUE,
 	is_owner INTEGER NOT NULL DEFAULT 0,
 	is_trusted INTEGER NOT NULL DEFAULT 0,

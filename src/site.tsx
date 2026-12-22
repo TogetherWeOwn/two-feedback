@@ -1,10 +1,11 @@
 import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { hashOf, mediaPath, sendFile } from "./files.ts";
-import { day, Page, plural } from "./layout.tsx";
-import { confirmMail, sendMail, signInMail } from "./mail.tsx";
+import { COMPANY, day, Page, plural } from "./layout.tsx";
+import { confirmMail, STOP, sendMail, signInMail } from "./mail.tsx";
 import {
 	DAY,
+	endSession,
 	findOrAddPerson,
 	isOn,
 	makeLink,
@@ -141,7 +142,7 @@ site.get("/", async (c) => {
 			</div>
 			{(kinds.length > 0 || viewer.session) && (
 				<p>
-					<a href="/privacy">What we do with your feedback</a>
+					For people aged 18 or older. <a href="/privacy">What we do with your feedback</a>
 				</p>
 			)}
 		</Page>,
@@ -158,28 +159,92 @@ site.get("/privacy", async (c) => {
 	return c.html(
 		<Page title="What we do with your feedback" nav={<Nav />}>
 			<h1>What we do with your feedback</h1>
+			<p>
+				TWO Gaming LLC runs TWO Feedback. It's for people aged 18 or older. Please leave names,
+				contact details, anything sensitive and anything about children out of your answers.
+			</p>
+			<h2>What we keep</h2>
 			<ul>
-				<li>We keep your name, your email address, your answers and your notes.</li>
 				<li>
-					We use them to decide what to make and what to change. An AI helper reads your answers and
-					notes, never your name or your email address.
-				</li>
-				<li>We don't sell or share them, and we don't show them to other guests.</li>
-				<li>
-					We email you to confirm your address. We email you about new rounds only if you ask, and
-					each of those emails has a link that stops them.
+					Your name or nickname, your email address if you give it, your answers and your notes.
 				</li>
 				<li>
-					If you don't confirm your address, we delete it after 30 days and keep your answers
-					without it. If you stop visiting, we delete everything after two years.
+					When you sent them, which rounds you were invited to, which emails you asked for, and any
+					note Rick adds.
 				</li>
-				<li>One cookie remembers this device, so you can change your answers later.</li>
+				<li>If Rick invited you, Rick gave us your name, and maybe your email address.</li>
+			</ul>
+			<h2>Who sees it</h2>
+			<ul>
+				<li>Rick reads it to decide what to make and what to change.</li>
+				<li>
+					Poppy, our AI helper, works on it. Poppy gets your answers and notes without your name and
+					address, but what you write in a note can still show who you are. Poppy runs on Claude,
+					which Anthropic makes.
+				</li>
+				<li>
+					Cloudflare hosts this site, sends its emails and checks that you're a person. It sees your
+					IP address to do that. We don't save your IP address.
+				</li>
+				<li>We don't sell any of this, and we don't show your feedback to other guests.</li>
+			</ul>
+			<h2>Emails</h2>
+			<ul>
+				<li>
+					We may email you to confirm your address, to send a link you asked for, or because Rick
+					invited you.
+				</li>
+				<li>We email you about new rounds only if you ask and confirm your address.</li>
+				<li>Every invitation and new-round email has a link that stops both.</li>
+			</ul>
+			<h2>How long we keep it</h2>
+			<ul>
+				<li>
+					If you don't confirm your address, we delete your name and address 30 days after your last
+					feedback and keep your answers without them. This doesn't apply if Rick invited you or
+					chose to trust you.
+				</li>
+				<li>
+					We delete your feedback two years after you sent it. We delete your name and address two
+					years after your last feedback or invitation.
+				</li>
+				<li>Cloudflare keeps a backup for 30 days, so deleted things can stay there that long.</li>
+				<li>
+					Poppy's own notes about the work can keep what you wrote, without your name and address,
+					after you delete it.
+				</li>
+			</ul>
+			<h2>Your browser</h2>
+			<ul>
+				<li>
+					A cookie remembers this browser for up to 180 days, so you can come back to your feedback.
+				</li>
+				<li>
+					Answers you haven't sent stay in this browser. Once they're a week old, we clear them the
+					next time you open a round. The name and address you typed stay until you close the tab.
+				</li>
+				<li>
+					Using someone else's device? Press “Forget this browser” on{" "}
+					<a href="/you">Your feedback</a> when you finish.
+				</li>
+			</ul>
+			<h2>Your choices</h2>
+			<ul>
 				<li>
 					You can see and delete what you sent on <a href="/you">Your feedback</a>.
 				</li>
+				<li>
+					To get a copy, correct something or delete something you can't reach, tell Rick or write
+					to {COMPANY}.
+				</li>
+				<li>
+					In the UK or the EU: we use your feedback because you chose to send it, and you can change
+					your mind by deleting it. We keep it in North America. You can complain to your data
+					protection authority, which in the UK is the ICO.
+				</li>
 			</ul>
 			<p>
-				This page adds to the <a href="https://togetherweown.com/privacy">TWO privacy policy</a>.
+				<small>Last changed December 22, 2026.</small>
 			</p>
 		</Page>,
 	);
@@ -225,12 +290,21 @@ site.get("/you", async (c) => {
 				<form method="post" action="/you/delete" class="card stack">
 					<p>
 						{person
-							? "This deletes your name, your address and everything you sent. You can't undo it."
-							: "This deletes what you sent from this device. You can't undo it."}
+							? "This deletes your name, your address and everything you sent. You can't undo it. Notes Poppy already made can keep what you wrote, without your name."
+							: "This deletes what you sent from this browser before you confirmed your address. You can't undo it. Anything else you sent stays."}
 					</p>
 					<button type="submit" class="danger">
 						Delete my feedback
 					</button>
+				</form>
+			)}
+			{session && (
+				<form method="post" action="/you/forget" class="card stack">
+					<p>
+						On someone else's device? This clears your answers, name and address from this browser.
+						We keep the feedback you sent, so delete it first if you want it gone.
+					</p>
+					<button type="submit">Forget this browser</button>
 				</form>
 			)}
 			{!person && <SignIn emails={emails} />}
@@ -248,21 +322,39 @@ site.post("/you/delete", async (c) => {
 	const { person, session } = await viewerOf(c);
 	if (person) await deletePerson(c.env.DB, person.id);
 	else if (session) await deleteSession(c.env.DB, session);
+	await endSession(c, session);
 	return c.html(
 		<Page title="Deleted" nav={<Nav />}>
 			<h1>Deleted.</h1>
-			<p>We no longer have your feedback.</p>
+			<p>This browser no longer has your answers either.</p>
+			<script src="/forget.js" />
 		</Page>,
 	);
 });
 
+site.post("/you/forget", async (c) => {
+	await endSession(c, (await viewerOf(c)).session);
+	return c.html(
+		<Page title="Forgotten" nav={<Nav />}>
+			<h1>This browser forgot you.</h1>
+			<p>We still have the feedback you sent.</p>
+			<script src="/forget.js" />
+		</Page>,
+	);
+});
+
+/** Also keeps an older confirm link from turning the emails on again. */
 const stopUpdates = (db: D1Database, token: string) =>
-	db.prepare("UPDATE people SET updates_at = NULL WHERE stop_token = ?").bind(token).run();
+	db
+		.prepare("UPDATE people SET updates_at = NULL, stopped_at = ? WHERE stop_token = ?")
+		.bind(Date.now(), token)
+		.run();
 
 site.get("/stop/:token", (c) =>
 	c.html(
-		<Page title="Stop these emails" nav={<Nav />}>
-			<h1>Stop these emails?</h1>
+		<Page title={STOP} nav={<Nav />}>
+			<h1>{STOP}?</h1>
+			<p>You won't get invitations or emails about new rounds.</p>
 			<form method="post">
 				<button type="submit">Stop them</button>
 			</form>
@@ -275,7 +367,7 @@ site.post("/stop/:token", async (c) => {
 	return c.html(
 		<Page title="Stopped" nav={<Nav />}>
 			<h1>Done.</h1>
-			<p>You won't get any more emails about new rounds.</p>
+			<p>You won't get any more invitations or emails about new rounds.</p>
 		</Page>,
 	);
 });
@@ -309,7 +401,7 @@ site.post("/sign-in", async (c) => {
 		.first<Person>();
 	const send = async (known: Person & { email: string }) => {
 		if (!(await isOn(c.env.DB, "emails")) || !(await mayMail(c.env.DB, known.id))) return;
-		await sendMail(c.env, known.email, signInMail(await makeLink(c.env, "signin", known.id, "/")));
+		await sendMail(c.env, known, signInMail(await makeLink(c.env, "signin", known.id, "/")));
 	};
 	if (person?.email) {
 		c.executionCtx.waitUntil(send({ ...person, email: person.email }));
@@ -356,6 +448,9 @@ site.get("/in/:token", async (c) => {
 			<form method="post">
 				<button type="submit">{confirms ? "Confirm my feedback" : "Take a look"}</button>
 			</form>
+			<p>
+				For people aged 18 or older. <a href="/privacy">What we do with your feedback</a>
+			</p>
 		</Page>,
 	);
 });
@@ -465,7 +560,8 @@ async function askToConfirm(
 	if (!(await mayMail(c.env.DB, person.id))) return false;
 	const path = `/${round.type}/${round.slug}/`;
 	const url = await makeLink(c.env, "confirm", person.id, path, responseId);
-	return sendMail(c.env, person.email, confirmMail(round.title, url, wantsUpdates)).then(
+	const to = { ...person, email: person.email };
+	return sendMail(c.env, to, confirmMail(round.title, url, wantsUpdates)).then(
 		() => true,
 		(error: unknown) => {
 			console.error("The confirm email was not sent", String(error));
@@ -481,6 +577,7 @@ async function updatePerson(db: D1Database, person: Person, given: Submission) {
 	await db
 		.prepare(
 			`UPDATE people SET name = ?2, seen_at = ?3, updates_at = CASE WHEN ?4 THEN COALESCE(updates_at, ?3) END,
+			stopped_at = CASE WHEN updates_at IS NOT NULL AND NOT ?4 THEN ?3 ELSE stopped_at END,
 			email = CASE WHEN EXISTS (SELECT 1 FROM people WHERE email = ?5 AND id <> ?1) THEN email ELSE ?5 END
 			WHERE id = ?1`,
 		)
@@ -622,7 +719,7 @@ site.get("/:type/", async (c) => {
 site.get("/:type", (c) => c.redirect(`/${c.req.param("type")}/`, 301));
 site.get("/:type/:slug", (c) => c.redirect(`/${c.req.param("type")}/${c.req.param("slug")}/`, 301));
 
-site.notFound((c) =>
+export const notFound = (c: C) =>
 	c.html(
 		<Page title="Not found" nav={<Nav />}>
 			<h1>There's nothing here.</h1>
@@ -631,5 +728,4 @@ site.notFound((c) =>
 			</p>
 		</Page>,
 		404,
-	),
-);
+	);

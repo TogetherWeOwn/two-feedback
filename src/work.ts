@@ -117,12 +117,7 @@ export async function sendAnnouncements(env: Env) {
 		}>();
 	for (const row of results) {
 		const url = `${env.SITE_URL}/${row.type}/${row.slug}/`;
-		const error = await sendMail(
-			env,
-			row.email,
-			newRoundMail(row.title, row.description, url),
-			`${env.SITE_URL}/stop/${row.stop_token}`,
-		).then(
+		const error = await sendMail(env, row, newRoundMail(row.title, row.description, url)).then(
 			() => null,
 			(problem: unknown) => String(problem),
 		);
@@ -141,12 +136,11 @@ export async function forget(db: D1Database) {
 		AND is_trusted = 0 AND seen_at < ? AND id NOT IN (SELECT person_id FROM invites)`;
 	await db.batch([
 		db
-			.prepare(
-				`UPDATE responses SET person_id = NULL, session = NULL WHERE person_id IN (${unconfirmed})`,
-			)
+			.prepare(`UPDATE responses SET person_id = NULL WHERE person_id IN (${unconfirmed})`)
 			.bind(now - 30 * DAY),
 		db.prepare(`DELETE FROM people WHERE id IN (${unconfirmed})`).bind(now - 30 * DAY),
 		db.prepare("DELETE FROM people WHERE is_owner = 0 AND seen_at < ?").bind(now - 730 * DAY),
+		db.prepare("DELETE FROM responses WHERE updated_at < ?").bind(now - 730 * DAY),
 		db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
 		db.prepare("DELETE FROM links WHERE expires_at < ?").bind(now),
 	]);

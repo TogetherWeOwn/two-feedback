@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import { admin } from "./admin.tsx";
 import { agent } from "./agent.ts";
-import { site } from "./site.tsx";
+import { notFound, site } from "./site.tsx";
 import { tick } from "./work.ts";
 
 // The agent has a key, so it skips the site's checks on forms and cookies.
-const open = new Hono<{ Bindings: Env }>().route("/agent", agent).route("/", site);
+const open = new Hono<{ Bindings: Env }>()
+	.route("/agent", agent)
+	.route("/", site)
+	.notFound(notFound);
 
 function secured(response: Response) {
 	const secure = new Response(response.body, response);
