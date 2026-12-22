@@ -35,7 +35,7 @@
 		"ACCESS_TEAM": "https://green-cake-2f02.cloudflareaccess.com",
 		"ACCESS_AUD": "",
 		"TURNSTILE_SITE_KEY": "",
-		"AGENT_KEY_SHA256": ""
+		"AGENT_KEY_SHA256": "ff9635cce0ac4670af27fedec2fa6cfb96c4128e74a0e7fc2df6783f1f1b7e76"
 	},
 	"secrets": { "required": ["TURNSTILE_SECRET", "POPPY_WEBHOOK"] }
 }
