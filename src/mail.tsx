@@ -1,5 +1,6 @@
 import type { Child } from "hono/jsx";
 import { COMPANY, FOR_WHOM } from "./layout.tsx";
+import { keepStopLink } from "./people.ts";
 
 export type Mail = {
 	subject: string;
@@ -93,6 +94,7 @@ export async function sendMail(env: Env, to: { email: string; stop_token: string
 		`What we do with your feedback: ${privacyUrl}`,
 		COMPANY,
 	];
+	if (mail.canStop) await keepStopLink(env.DB, to);
 	await env.EMAIL.send({
 		to: to.email,
 		from: FROM,

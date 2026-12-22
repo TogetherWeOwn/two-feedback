@@ -180,9 +180,9 @@ site.get("/privacy", async (c) => {
 				<li>Rick reads it to decide what to make and what to change.</li>
 				<li>
 					Poppy, our AI helper, uses Claude from Anthropic to review your answers, your notes and
-					Rick's comments. We leave out the name and email fields. We also take your name, email
-					addresses, phone numbers and links out of the notes and comments. Anything else written
-					there can still identify you.
+					Rick's comments. We leave out the name and email fields. We also try to remove names,
+					email addresses, phone numbers and links from notes and comments. We can miss details that
+					identify you.
 				</li>
 				<li>
 					Anthropic keeps what Poppy reads for 30 days to five years, depending on our settings, and
@@ -205,7 +205,8 @@ site.get("/privacy", async (c) => {
 				<li>
 					Every invitation and new-round email has a link that stops both. If you use it, we keep a
 					coded copy of your address, even after you delete your feedback, only so we don't invite
-					you again.
+					you again. We also keep that coded copy for 60 days after each of these emails, so the
+					link still works if you delete your feedback first.
 				</li>
 			</ul>
 			<h2>How long we keep it</h2>
@@ -224,8 +225,8 @@ site.get("/privacy", async (c) => {
 					days.
 				</li>
 				<li>
-					Poppy's own notes about the work can keep what you wrote, without your name and address,
-					after you delete it.
+					Poppy's existing notes may still contain what you wrote, including personal details you
+					included yourself, after you delete your feedback.
 				</li>
 			</ul>
 			<h2>Your browser</h2>
@@ -300,7 +301,7 @@ site.get("/you", async (c) => {
 				<form method="post" action="/you/delete" class="card stack">
 					<p>
 						{person
-							? "This deletes your name, your address and everything you sent. You can't undo it. Notes Poppy already made can keep what you wrote, without your name."
+							? "This deletes your name, your address and everything you sent. You can't undo it. Poppy's existing notes may still contain what you wrote, including personal details you included yourself."
 							: "This deletes what you sent from this browser before you confirmed your address. You can't undo it. Anything else you sent stays."}
 					</p>
 					<button type="submit" class="danger">
@@ -354,11 +355,9 @@ site.post("/you/forget", async (c) => {
 /** Also keeps an older confirm link from turning the emails on again. */
 const stopUpdates = (db: D1Database, token: string) =>
 	db
-		.prepare(
-			"UPDATE people SET updates_at = NULL, stopped_at = ? WHERE stop_token = ? RETURNING email",
-		)
+		.prepare("UPDATE people SET updates_at = NULL, stopped_at = ? WHERE stop_token = ?")
 		.bind(Date.now(), token)
-		.first<{ email: string | null }>();
+		.run();
 
 site.get("/stop/:token", (c) =>
 	c.html(
@@ -373,13 +372,14 @@ site.get("/stop/:token", (c) =>
 );
 
 site.post("/stop/:token", async (c) => {
-	const person = await stopUpdates(c.env.DB, c.req.param("token"));
-	if (person?.email) await refuseInvites(c.env.DB, person.email);
+	const token = c.req.param("token");
+	await stopUpdates(c.env.DB, token);
+	const isKnown = await refuseInvites(c.env.DB, token);
 	return c.html(
 		<Page title="Stopped" nav={<Nav />}>
 			<h1>Done.</h1>
 			<p>
-				{person
+				{isKnown
 					? "You won't get any more invitations or emails about new rounds."
 					: "We don't have your address anymore."}
 			</p>

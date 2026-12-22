@@ -23,7 +23,7 @@ import {
 	rowsOf,
 	sha256,
 } from "./people.ts";
-import { deletePerson, LATEST_ANSWERS } from "./responses.ts";
+import { deletePerson, latestAnswers } from "./responses.ts";
 import type { Option } from "./round.ts";
 import {
 	type Design,
@@ -428,7 +428,7 @@ admin.get("/rounds/:id", async (c) => {
 	if (!round) return c.notFound();
 	const [{ here, moved }, votes, invites, readers, emails] = await Promise.all([
 		designsOfRound(DB, OWNER, round),
-		DB.prepare(LATEST_ANSWERS).all<Vote>(),
+		DB.prepare(latestAnswers("approved", "waiting")).all<Vote>(),
 		DB.prepare(
 			`SELECT p.name, p.email FROM invites i JOIN people p ON p.id = i.person_id
 			WHERE i.round_id = ? ORDER BY p.name`,

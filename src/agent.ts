@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { hideDetails } from "./hide.ts";
 import { rowsOf, sha256 } from "./people.ts";
-import { LATEST_ANSWERS } from "./responses.ts";
+import { latestAnswers } from "./responses.ts";
 import { contentType, FilePath, filesNamedBy, Round, RoundType } from "./round.ts";
 import { type Design, designsOfRound, findRound, OWNER, type Version } from "./rounds.ts";
 
@@ -225,18 +226,6 @@ const byDesign = (designs: Design[], answers: AnswerRow[], who: (row: AnswerRow)
 		}))
 		.filter((design) => design.versions.length > 0);
 
-/** Guests are asked to leave these out of what they write. Some won't. */
-function hideDetails(text: string, name: string | null) {
-	const names = (name ?? "").split(/\s+/).filter((part) => part.length > 2);
-	return names.reduce(
-		(rest, part) => rest.replace(new RegExp(`\\b${RegExp.escape(part)}\\b`, "g"), "[name]"),
-		text
-			.replace(/\S+@\S+\.\S+/g, "[email]")
-			.replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]")
-			.replace(/\+?\d[\d\s().-]{7,}\d/g, "[number]"),
-	);
-}
-
 /** Guests stay unnamed. Poppy needs to know what people think, not who they are. */
 function nameGuests() {
 	const names = new Map<number, string>();
@@ -346,7 +335,7 @@ agent.get("/results/:type/:slug", async (c) => {
 	const round = await findRound(c.env.DB, OWNER, type, slug);
 	if (!round) return c.json({ error: "No such round" }, 404);
 	const { here } = await designsOfRound(c.env.DB, OWNER, round);
-	const { results } = await c.env.DB.prepare(LATEST_ANSWERS).all<AnswerRow>();
+	const { results } = await c.env.DB.prepare(latestAnswers("approved")).all<AnswerRow>();
 	return c.json({
 		title: round.title,
 		designs: byDesign(here, results, nameGuests()),

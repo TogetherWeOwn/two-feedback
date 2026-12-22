@@ -186,9 +186,9 @@ export async function answersOf(
 
 /**
  * One row for each person's latest answer to each version. A confirmed answer wins over an
- * unconfirmed one under the same address, however new that one is.
+ * unconfirmed one under the same address, however new that one is. Poppy reads approved ones only.
  */
-export const LATEST_ANSWERS = `SELECT * FROM (
+export const latestAnswers = (...statuses: ("approved" | "waiting")[]) => `SELECT * FROM (
 	SELECT a.version_id, a.value, a.picks, a.note, r.id AS response_id, r.is_confirmed,
 		p.name, COALESCE(p.is_owner, 0) * r.is_confirmed AS is_owner,
 		COALESCE(p.is_trusted, 0) AS is_trusted,
@@ -197,7 +197,7 @@ export const LATEST_ANSWERS = `SELECT * FROM (
 			ORDER BY r.is_confirmed DESC, r.updated_at DESC
 		) AS nth
 	FROM answers a JOIN responses r ON r.id = a.response_id LEFT JOIN people p ON p.id = r.person_id
-	WHERE r.status <> 'dismissed' AND a.is_left_out = 0
+	WHERE r.status IN ('${statuses.join("', '")}') AND a.is_left_out = 0
 ) WHERE nth = 1`;
 
 export async function deletePerson(db: D1Database, personId: number) {

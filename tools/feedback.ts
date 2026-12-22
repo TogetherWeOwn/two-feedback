@@ -13,7 +13,7 @@ const HELP = `Usage: node tools/feedback.ts <command>
   batch <id>                    Read one batch
   start <id>                    Say that work on a batch started
   done <id> --summary <text> [--next <type>/<slug>]
-  results <type>/<slug>         Read every answer to one round
+  results <type>/<slug>         Read every approved answer to one round
 
 FEEDBACK_KEY_FILE is a file with the key. FEEDBACK_URL is the site, if it is not the live one.`;
 

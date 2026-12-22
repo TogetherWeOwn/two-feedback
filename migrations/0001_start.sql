@@ -68,6 +68,13 @@ CREATE TABLE refusals (
 	created_at INTEGER NOT NULL
 );
 
+-- Whose stop link is in an email we sent in the last 60 days. It outlives the person too.
+CREATE TABLE stop_links (
+	email_hash TEXT PRIMARY KEY,
+	token TEXT NOT NULL UNIQUE,
+	mailed_at INTEGER NOT NULL
+);
+
 CREATE TABLE invites (
 	round_id INTEGER NOT NULL REFERENCES rounds (id) ON DELETE CASCADE,
 	person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,

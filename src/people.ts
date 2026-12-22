@@ -77,20 +77,45 @@ export async function findOrAddPerson(db: D1Database, email: string | null, name
 	const now = Date.now();
 	const person = await db
 		.prepare(
-			`INSERT INTO people (email, name, stop_token, created_at, seen_at) VALUES (?, ?, ?, ?, ?)
+			`INSERT INTO people (email, name, stop_token, created_at, seen_at)
+			VALUES (?, ?, COALESCE((SELECT token FROM stop_links WHERE email_hash = ?), ?), ?, ?)
 			ON CONFLICT (email) DO UPDATE SET seen_at = excluded.seen_at RETURNING *`,
 		)
-		.bind(email, name, newToken(), now, now)
+		.bind(email, name, email && (await sha256(email)), newToken(), now, now)
 		.first<Person>();
 	if (!person) throw new Error("The person was not saved");
 	return person;
 }
 
-export async function refuseInvites(db: D1Database, email: string) {
+/** Keeps the stop link of an email working when the person deletes their feedback first. */
+export async function keepStopLink(db: D1Database, to: { email: string; stop_token: string }) {
+	await db
+		.prepare(
+			`INSERT INTO stop_links (email_hash, token, mailed_at) VALUES (?, ?, ?)
+			ON CONFLICT (email_hash) DO UPDATE SET token = excluded.token, mailed_at = excluded.mailed_at`,
+		)
+		.bind(await sha256(to.email), to.stop_token, Date.now())
+		.run();
+}
+
+/** Returns false when we no longer know whose link this is. */
+export async function refuseInvites(db: D1Database, stopToken: string) {
+	const email = await db
+		.prepare("SELECT email FROM people WHERE stop_token = ?")
+		.bind(stopToken)
+		.first<string>("email");
+	const hash = email
+		? await sha256(email)
+		: await db
+				.prepare("SELECT email_hash FROM stop_links WHERE token = ?")
+				.bind(stopToken)
+				.first<string>("email_hash");
+	if (!hash) return false;
 	await db
 		.prepare("INSERT INTO refusals (email_hash, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING")
-		.bind(await sha256(email), Date.now())
+		.bind(hash, Date.now())
 		.run();
+	return true;
 }
 
 export async function refusesInvites(db: D1Database, email: string) {

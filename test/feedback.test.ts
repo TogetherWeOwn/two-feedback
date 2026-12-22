@@ -79,8 +79,8 @@ describe("sending feedback", () => {
 		const other = world.openDevice();
 		await other.submit(ROUND, { answers: { "round-1/fish": no } });
 		expect((await sam.round(ROUND)).mine.answers).toEqual(answers);
-		const results = await (await world.agent(`/results/${ROUND}`)).json();
-		expect(results).toMatchObject({
+		await world.approveAll();
+		expect(await (await world.agent(`/results/${ROUND}`)).json()).toMatchObject({
 			designs: [{ versions: [{ counts: { "I love it": 1, "Not for me": 0 } }] }],
 		});
 		expect((await other.round(ROUND)).me).toBeNull();
@@ -156,6 +156,19 @@ describe("from approval to Poppy", () => {
 		});
 		expect(text).not.toContain("Sam");
 		expect(text).not.toContain("sam@example.com");
+	});
+
+	it("shows Poppy no answer or note before Rick approves it", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers: { "round-1/fish": { ...love, note: "Bigger teeth" } } });
+		const results = async () => (await world.agent(`/results/${ROUND}`)).text();
+		expect(await results()).not.toContain("Bigger teeth");
+		expect(JSON.parse(await results())).toMatchObject({ designs: [] });
+		await world.approveAll();
+		expect(await results()).toContain("Bigger teeth");
+		await sam.submit(ROUND, { answers: { "round-1/fish": { ...love, note: "Smaller teeth" } } });
+		expect(await results()).not.toContain("teeth");
 	});
 
 	it("takes names, addresses, numbers and links out of the notes", async () => {
@@ -389,6 +402,33 @@ describe("email updates", () => {
 		expect(world.mails).toHaveLength(1);
 	});
 
+	it("stop halfway when Rick closes the round or turns emails off", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		for (const name of ["kim", "alex"]) {
+			const device = world.openDevice();
+			const email = `${name}@example.com`;
+			await device.submit(ROUND, { name, email, answers, updates: true });
+			await device.open(world.linkFor(email));
+		}
+		await world.show("round-2", "public");
+		await world.dash(await announce(), {});
+		const before = world.mails.length;
+		world.outside.afterMail = async () => {
+			await world.dash("/settings", { emails: "off" });
+		};
+		await world.tick();
+		expect(world.mails).toHaveLength(before + 1);
+		await world.dash("/settings", { emails: "on" });
+		world.outside.afterMail = async () => {
+			await world.show("round-2", "private");
+		};
+		await world.tick();
+		await world.show("round-2", "public");
+		await world.tick();
+		expect(world.mails).toHaveLength(before + 2);
+	});
+
 	it("stop with one click from the mail app, which sends no origin", async () => {
 		const { world, sam, announce } = await subscriber();
 		await sam.open(world.linkFor("sam@example.com"));
@@ -441,6 +481,43 @@ describe("someone who asked us to stop", () => {
 		expect(await count("people")).toBe(0);
 		await world.dash(`/rounds/${id}/invite`, invite);
 		expect(world.mails).toHaveLength(sent);
+	});
+
+	it("can still stop them after deleting their feedback, for 60 days", async () => {
+		const world = await openRound();
+		const id = await world.idOf("round-1");
+		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
+		const page = await (await world.dash(`/rounds/${id}/invite`, invite)).text();
+		const stop = stopLink(world.mails[0]?.text);
+		const kim = world.openDevice();
+		await kim.open(page.match(/https:\/\/feedback\.two\.gg\/in\/[\w-]+/)?.[0] ?? "");
+		await kim.go("/you/delete", { method: "POST" });
+		expect(await count("people")).toBe(0);
+		const done = await (await world.openDevice().go(stop, { method: "POST" })).text();
+		expect(done).toContain("You won&#39;t get any more");
+		await world.dash(`/rounds/${id}/invite`, invite);
+		expect(world.mails).toHaveLength(1);
+
+		vi.setSystemTime(new Date(Date.now() + 61 * 24 * 60 * 60 * 1000).setUTCHours(9, 0));
+		await world.tick();
+		expect(await count("stop_links")).toBe(0);
+		expect(await count("refusals")).toBe(1);
+	});
+
+	it("stops news with a link from before they deleted everything and came back", async () => {
+		const world = await openRound();
+		const id = await world.idOf("round-1");
+		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
+		const page = await (await world.dash(`/rounds/${id}/invite`, invite)).text();
+		const stop = stopLink(world.mails[0]?.text);
+		const kim = world.openDevice();
+		await kim.open(page.match(/https:\/\/feedback\.two\.gg\/in\/[\w-]+/)?.[0] ?? "");
+		await kim.go("/you/delete", { method: "POST" });
+		await kim.submit(ROUND, { name: "Kim", email: "kim@example.com", answers, updates: true });
+		await kim.open(world.linkFor("kim@example.com"));
+		expect((await kim.round(ROUND)).me).toMatchObject({ updates: true });
+		await world.openDevice().go(stop, { method: "POST" });
+		expect((await kim.round(ROUND)).me).toMatchObject({ updates: false });
 	});
 
 	it("isn't signed up again by an older link that confirms a later answer", async () => {
@@ -509,6 +586,25 @@ describe("what the privacy page promises", () => {
 		expect(await count("answers")).toBe(1);
 		await device.go("/you/delete", { method: "POST" });
 		expect(await count("answers")).toBe(0);
+	});
+
+	it("takes the name out of the notes when it forgets who wrote them", async () => {
+		const world = await openRound();
+		await world.openDevice().submit(ROUND, {
+			name: "Bo",
+			note: "bo was here",
+			answers: { "round-1/fish": { ...love, note: "BO likes it" } },
+		});
+		vi.setSystemTime(new Date("2027-02-15T09:00:00Z"));
+		await world.tick();
+		expect(await count("people")).toBe(0);
+		await world.approveAll();
+		await world.tick(11);
+		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
+		expect(batch).toMatchObject({
+			notes: [{ note: "[name] was here" }],
+			designs: [{ versions: [{ answers: [{ note: "[name] likes it" }] }] }],
+		});
 	});
 
 	it("deletes feedback after two years, also when it has no person anymore", async () => {

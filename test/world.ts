@@ -57,12 +57,13 @@ export const tokens = {
 export function openWorld() {
 	const mails: Sent[] = [];
 	const hooks: { batch: string; round: string }[] = [];
-	const outside = { poppyAnswers: true, isHuman: true };
+	const outside = { poppyAnswers: true, isHuman: true, afterMail: async () => {} };
 	const bindings = {
 		...env,
 		EMAIL: {
 			send: async (mail: Sent) => {
 				mails.push(mail);
+				await outside.afterMail();
 				return { messageId: "test" };
 			},
 		},
@@ -207,6 +208,16 @@ export function openWorld() {
 	const show = async (slug: string, visibility: string) =>
 		dash(`/rounds/${await idOf(slug)}`, { visibility, open: "on" });
 
+	/** Rick approves everything that waits, and keeps every answer. */
+	async function approveAll() {
+		const { results } = await env.DB.prepare(
+			"SELECT response_id AS id, group_concat(version_id) AS keep FROM answers GROUP BY response_id",
+		).all<{ id: number; keep: string }>();
+		for (const { id, keep } of results) {
+			await dash(`/responses/${id}`, { do: "approve", keep: keep.split(",") });
+		}
+	}
+
 	const tick = (minutesFromNow = 0) => {
 		vi.setSystemTime(Date.now() + minutesFromNow * 60_000);
 		return worker.scheduled(createScheduledController({ scheduledTime: new Date() }), bindings);
@@ -227,6 +238,7 @@ export function openWorld() {
 		publish,
 		idOf,
 		show,
+		approveAll,
 		tick,
 		linkFor,
 	};

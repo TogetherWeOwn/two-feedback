@@ -1,5 +1,6 @@
+import { hideDetails } from "./hide.ts";
 import { newRoundMail, sendMail } from "./mail.tsx";
-import { DAY, isOn } from "./people.ts";
+import { DAY, isOn, rowsOf } from "./people.ts";
 
 const MINUTE = 60 * 1000;
 const WAIT_AFTER_LAST_APPROVAL = 10 * MINUTE;
@@ -98,16 +99,17 @@ export async function announce(db: D1Database, roundId: number) {
 		.run();
 }
 
+/** Looks again before every email, so nothing goes out after Rick closes a round or turns emails off. */
 export async function sendAnnouncements(env: Env) {
-	if (!(await isOn(env.DB, "emails"))) return;
-	const { results } = await env.DB.prepare(
+	const next = env.DB.prepare(
 		`SELECT a.round_id, a.person_id, p.email, p.stop_token, r.type, r.slug, r.title, r.description
 		FROM announcements a JOIN people p ON p.id = a.person_id JOIN rounds r ON r.id = a.round_id
 		WHERE a.sent_at IS NULL AND a.error IS NULL AND ${HEARS}
-		LIMIT ?`,
-	)
-		.bind(MAILS_PER_RUN)
-		.all<{
+		LIMIT 1`,
+	);
+	for (let sent = 0; sent < MAILS_PER_RUN; sent++) {
+		if (!(await isOn(env.DB, "emails"))) return;
+		const row = await next.first<{
 			round_id: number;
 			person_id: number;
 			email: string;
@@ -117,7 +119,7 @@ export async function sendAnnouncements(env: Env) {
 			title: string;
 			description: string;
 		}>();
-	for (const row of results) {
+		if (!row) return;
 		const url = `${env.SITE_URL}/${row.type}/${row.slug}/`;
 		const error = await sendMail(env, row, newRoundMail(row.title, row.description, url)).then(
 			() => null,
@@ -136,7 +138,45 @@ export async function forget(db: D1Database) {
 	const now = Date.now();
 	const unconfirmed = `SELECT id FROM people WHERE is_owner = 0 AND email_confirmed_at IS NULL
 		AND is_trusted = 0 AND seen_at < ? AND id NOT IN (SELECT person_id FROM invites)`;
+	const [notes, answers] = await db.batch([
+		db
+			.prepare(
+				`SELECT r.id, r.note, r.owner_note, p.name FROM responses r JOIN people p ON p.id = r.person_id
+				WHERE p.id IN (${unconfirmed})`,
+			)
+			.bind(now - 30 * DAY),
+		db
+			.prepare(
+				`SELECT a.response_id AS id, a.version_id, a.note, p.name FROM answers a
+				JOIN responses r ON r.id = a.response_id JOIN people p ON p.id = r.person_id
+				WHERE p.id IN (${unconfirmed}) AND a.note <> ''`,
+			)
+			.bind(now - 30 * DAY),
+	]);
+	// Once the name is gone, nothing can find it in the notes anymore. So it leaves both together.
+	const cleanNotes = rowsOf<{ id: number; note: string; owner_note: string; name: string }>(
+		notes,
+	).map(({ name, ...row }) => ({
+		...row,
+		note: hideDetails(row.note, name),
+		owner_note: hideDetails(row.owner_note, name),
+	}));
+	const cleanAnswers = rowsOf<{ id: number; version_id: number; note: string; name: string }>(
+		answers,
+	).map(({ name, ...row }) => ({ ...row, note: hideDetails(row.note, name) }));
 	await db.batch([
+		db
+			.prepare(
+				`UPDATE responses SET note = j.value ->> 'note', owner_note = j.value ->> 'owner_note'
+				FROM json_each(?) j WHERE responses.id = j.value ->> 'id'`,
+			)
+			.bind(JSON.stringify(cleanNotes)),
+		db
+			.prepare(
+				`UPDATE answers SET note = j.value ->> 'note' FROM json_each(?) j
+				WHERE response_id = j.value ->> 'id' AND version_id = j.value ->> 'version_id'`,
+			)
+			.bind(JSON.stringify(cleanAnswers)),
 		db
 			.prepare(`UPDATE responses SET person_id = NULL WHERE person_id IN (${unconfirmed})`)
 			.bind(now - 30 * DAY),
@@ -145,6 +185,7 @@ export async function forget(db: D1Database) {
 		db.prepare("DELETE FROM responses WHERE updated_at < ?").bind(now - 730 * DAY),
 		db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
 		db.prepare("DELETE FROM links WHERE expires_at < ?").bind(now),
+		db.prepare("DELETE FROM stop_links WHERE mailed_at < ?").bind(now - 60 * DAY),
 	]);
 }
 
