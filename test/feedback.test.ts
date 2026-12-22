@@ -1,0 +1,354 @@
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { love, no, openWorld, question } from "./world.ts";
+
+const ROUND = "merch/round-1";
+const answers = { "round-1/fish": love };
+
+async function openRound() {
+	const world = openWorld();
+	await world.publish("round-1", [question("fish"), question("lamp")]);
+	await world.show("round-1", "public");
+	await world.dash("/settings", { emails: "on" });
+	return world;
+}
+
+const count = async (table: string) =>
+	env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<number>("n");
+
+const firstResponse = () => env.DB.prepare("SELECT id FROM responses").first<number>("id");
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date"] });
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
+
+describe("sending feedback", () => {
+	it("keeps it on the device and shows it again", async () => {
+		const device = (await openRound()).openDevice();
+		expect(await device.submit(ROUND, { answers, note: "More fish" })).toMatchObject({
+			status: 200,
+			emailed: true,
+		});
+		expect((await device.round(ROUND)).mine).toEqual({
+			answers,
+			note: "More fish",
+			sent: true,
+		});
+	});
+
+	it("turns away robots, closed rounds, unknown answers and other websites", async () => {
+		const world = await openRound();
+		const device = world.openDevice();
+		expect(await device.submit(ROUND, { answers: { "round-1/ghost": love } })).toMatchObject({
+			status: 409,
+		});
+		expect(await device.submit(ROUND, { answers, email: "" })).toMatchObject({
+			status: 400,
+		});
+		world.outside.isHuman = false;
+		expect(await device.submit(ROUND, { answers })).toMatchObject({
+			status: 403,
+		});
+		world.outside.isHuman = true;
+		await world.dash(`/rounds/${await world.idOf("round-1")}`, {
+			visibility: "public",
+		});
+		expect(await device.submit(ROUND, { answers })).toMatchObject({
+			status: 409,
+		});
+		const forged = await device.go("/you/delete", {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+		});
+		expect(forged.status).toBe(200);
+		expect(await count("responses")).toBe(0);
+	});
+
+	it("never lets an unconfirmed address replace a confirmed answer", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers });
+		await sam.open(world.linkFor("sam@example.com"));
+		const other = world.openDevice();
+		await other.submit(ROUND, { answers: { "round-1/fish": no } });
+		expect((await sam.round(ROUND)).mine.answers).toEqual(answers);
+		const results = await (await world.agent(`/results/${ROUND}`)).json();
+		expect(results).toMatchObject({
+			designs: [{ versions: [{ counts: { "I love it": 1, "Not for me": 0 } }] }],
+		});
+		expect((await other.round(ROUND)).me).toBeNull();
+	});
+
+	it("opens a link only when someone presses the button, and only once", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers });
+		const link = world.linkFor("sam@example.com");
+		expect((await sam.go(link)).status).toBe(200);
+		expect((await sam.round(ROUND)).me).toBeNull();
+		await sam.open(link);
+		expect((await sam.round(ROUND)).me).toMatchObject({ name: "Sam" });
+		expect((await world.openDevice().open(link)).status).toBe(404);
+	});
+
+	it("sends one address at most three emails a day", async () => {
+		const world = await openRound();
+		for (let i = 0; i < 5; i++) await world.openDevice().submit(ROUND, { answers });
+		expect(world.mails).toHaveLength(3);
+	});
+
+	it("sends no email while emails are off", async () => {
+		const world = await openRound();
+		await world.dash("/settings", { emails: "off" });
+		expect(await world.openDevice().submit(ROUND, { answers })).toMatchObject({
+			emailed: false,
+		});
+		await world.openDevice().go("/sign-in", {
+			method: "POST",
+			body: new URLSearchParams({ email: "sam@example.com" }),
+		});
+		expect(world.mails).toHaveLength(0);
+	});
+});
+
+describe("from approval to Poppy", () => {
+	it("sends nothing until Rick approves, then only what they kept", async () => {
+		const world = await openRound();
+		await world.openDevice().submit(ROUND, {
+			note: "Nice work",
+			answers: { ...answers, "round-1/lamp": { ...no, note: "Too dark" } },
+		});
+		await world.tick(120);
+		expect(world.hooks).toEqual([]);
+
+		const lamp = await env.DB.prepare("SELECT id FROM versions WHERE key = 'lamp'").first("id");
+		await world.dash(`/responses/${await firstResponse()}`, {
+			do: "approve",
+			note: "Fix this one first",
+			keep: [String(lamp)],
+		});
+		await world.tick(5);
+		expect(world.hooks).toEqual([]);
+		await world.tick(6);
+		expect(world.hooks).toEqual([{ batch: expect.any(String), round: ROUND }]);
+
+		const text = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).text();
+		expect(JSON.parse(text)).toMatchObject({
+			people: 1,
+			notes: [{ from: "Guest 1", note: "Nice work", rickAdds: "Fix this one first" }],
+			designs: [
+				{
+					current: "round-1/lamp",
+					versions: [
+						{
+							answers: [{ from: "Guest 1", answer: "Not for me", note: "Too dark" }],
+						},
+					],
+				},
+			],
+		});
+		expect(text).not.toContain("Sam");
+		expect(text).not.toContain("sam@example.com");
+	});
+
+	it("approves a trusted person's feedback only once we know it's them", async () => {
+		const world = await openRound();
+		await world.dash("/people", { name: "Sam", email: "sam@example.com" });
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers });
+		await world.tick(15);
+		expect(world.hooks).toHaveLength(0);
+		await sam.open(world.linkFor("sam@example.com"));
+		await world.tick(15);
+		expect(world.hooks).toHaveLength(1);
+	});
+
+	it("trusts someone from now on with one button", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers });
+		await sam.open(world.linkFor("sam@example.com"));
+		await world.dash(`/responses/${await firstResponse()}`, { do: "trust" });
+		await sam.submit(ROUND, { answers: { "round-1/lamp": love } });
+		const { status } = (await env.DB.prepare("SELECT status FROM responses").first()) ?? {};
+		expect(status).toBe("approved");
+	});
+
+	it("tries again when Poppy doesn't answer, and works on one batch per round", async () => {
+		const world = await openRound();
+		await world.dash("/review", {});
+		world.outside.poppyAnswers = false;
+		await world.openDevice().submit(ROUND, { answers });
+		await world.dash(`/responses/${await firstResponse()}`, {
+			do: "approve",
+			keep: ["1"],
+		});
+		await world.tick(11);
+		expect(world.hooks).toHaveLength(0);
+		world.outside.poppyAnswers = true;
+		await world.tick(5);
+		expect(world.hooks).toHaveLength(1);
+
+		const alex = world.openDevice();
+		await alex.submit(ROUND, {
+			name: "Alex",
+			email: "alex@example.com",
+			answers,
+		});
+		const second = await env.DB.prepare("SELECT MAX(id) AS id FROM responses").first("id");
+		await world.dash(`/responses/${second}`, { do: "approve", keep: ["1"] });
+		await world.tick(90);
+		expect(world.hooks).toHaveLength(1);
+		const done = { state: "done", summary: "Made the fish bigger." };
+		await world.agent(`/batches/${world.hooks[0]?.batch}`, {
+			method: "POST",
+			body: JSON.stringify(done),
+		});
+		await world.tick(5);
+		expect(world.hooks).toHaveLength(2);
+		expect(await (await world.dash("/")).text()).toContain("Made the fish bigger.");
+	});
+
+	it("counts Rick's own answers without a click", async () => {
+		const world = await openRound();
+		const rick = world.openDevice();
+		const link = (await world.dash("/review", {})).headers.get("location") ?? "";
+		await rick.open(link);
+		await rick.submit(ROUND, { name: "Rick", email: "", answers });
+		await world.dash(`/rounds/${await world.idOf("round-1")}/send`, {});
+		const batch = await (await world.agent(`/batches/${world.hooks[0]?.batch}`)).json();
+		expect(batch).toMatchObject({
+			designs: [{ versions: [{ answers: [{ from: "Rick" }] }] }],
+		});
+	});
+});
+
+describe("private rounds", () => {
+	it("start private, and look the same as a round that doesn't exist", async () => {
+		const world = openWorld();
+		await world.publish("round-1", [question("fish")]);
+		const device = world.openDevice();
+		const secret = await device.go("/merch/round-1/");
+		const missing = await device.go("/merch/round-9/");
+		expect([secret.status, missing.status]).toEqual([404, 404]);
+		expect(await secret.text()).toBe(await missing.text());
+		expect((await device.go("/merch/round-1/img/fish.webp")).status).toBe(404);
+		expect((await device.go("/merch/")).status).toBe(404);
+		expect(await (await device.go("/")).text()).not.toContain("Title of round-1");
+		expect(await device.submit(ROUND, { answers })).toMatchObject({
+			status: 404,
+		});
+	});
+
+	it("open for an invited person, and for nobody else", async () => {
+		const world = openWorld();
+		await world.publish("round-1", [question("fish")]);
+		await world.show("round-1", "invited");
+		const id = await world.idOf("round-1");
+		const page = await (await world.dash(`/rounds/${id}/invite`, { name: "Kim" })).text();
+		const link = page.match(/https:\/\/feedback\.two\.gg\/in\/[\w-]+/)?.[0] ?? "";
+		const kim = world.openDevice();
+		await kim.open(link);
+		expect((await kim.round(ROUND)).designs).toHaveLength(1);
+		expect(await kim.submit(ROUND, { name: "Kim", email: "", answers })).toMatchObject({
+			status: 200,
+		});
+		expect((await world.openDevice().go("/merch/round-1/")).status).toBe(404);
+	});
+});
+
+describe("email updates", () => {
+	async function subscriber() {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers, updates: true });
+		await world.publish("round-2", [question("mug")]);
+		return {
+			world,
+			sam,
+			announce: async () => `/rounds/${await world.idOf("round-2")}/announce`,
+		};
+	}
+
+	it("go only to people who asked, confirmed, and may open the round", async () => {
+		const { world, sam, announce } = await subscriber();
+		await world.show("round-2", "public");
+		await world.dash(await announce(), {});
+		await world.tick();
+		expect(world.mails.map((mail) => mail.subject)).toEqual([
+			"Confirm your feedback on Title of round-1",
+		]);
+		await sam.open(world.linkFor("sam@example.com"));
+		await world.show("round-2", "private");
+		await world.dash(await announce(), {});
+		await world.tick();
+		expect(world.mails).toHaveLength(1);
+		await world.show("round-2", "public");
+		await world.dash(await announce(), {});
+		await world.dash(await announce(), {});
+		await world.tick();
+		await world.tick();
+		expect(world.mails.slice(1).map((mail) => mail.subject)).toEqual([
+			"New to look at: Title of round-2",
+		]);
+	});
+
+	it("stop with one click from the mail app, which sends no origin", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await world.show("round-2", "public");
+		await world.dash(await announce(), {});
+		await world.tick();
+		const stop = world.mails[1]?.text.match(/https:\S+\/stop\/\S+/)?.[0] ?? "";
+		const response = await world.send(
+			new Request(stop, {
+				method: "POST",
+				headers: { "content-type": "application/x-www-form-urlencoded" },
+				body: "List-Unsubscribe=One-Click",
+			}),
+		);
+		expect(response.status).toBe(200);
+		expect((await sam.round(ROUND)).me).toMatchObject({ updates: false });
+	});
+});
+
+describe("what the privacy page promises", () => {
+	it("deletes everything a person sent when they ask", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers });
+		await sam.open(world.linkFor("sam@example.com"));
+		await sam.go("/you/delete", { method: "POST" });
+		for (const table of ["people", "responses", "answers", "sessions", "links"]) {
+			expect(await count(table), table).toBe(0);
+		}
+	});
+
+	it("deletes what an unconfirmed device sent, but not someone else's", async () => {
+		const world = await openRound();
+		const sam = world.openDevice();
+		await sam.submit(ROUND, { answers });
+		await sam.open(world.linkFor("sam@example.com"));
+		const other = world.openDevice();
+		await other.submit(ROUND, { answers: { "round-1/fish": no } });
+		await other.go("/you/delete", { method: "POST" });
+		expect((await sam.round(ROUND)).mine.answers).toEqual(answers);
+		expect(await count("responses")).toBe(1);
+	});
+
+	it("forgets an unconfirmed address after 30 days and keeps the answers", async () => {
+		const world = await openRound();
+		await world.openDevice().submit(ROUND, { answers });
+		vi.setSystemTime(new Date("2027-01-15T09:00:00Z"));
+		await world.tick();
+		expect(await count("people")).toBe(1);
+		vi.setSystemTime(new Date("2027-02-15T09:00:00Z"));
+		await world.tick();
+		expect(await count("people")).toBe(0);
+		expect(await count("answers")).toBe(1);
+	});
+});
