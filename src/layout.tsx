@@ -1,6 +1,6 @@
 import type { Child } from "hono/jsx";
 
-export const COMPANY = "TWO Gaming LLC, 709 Stewart St, Killeen, TX 76541, USA";
+export const COMPANY = "TWO Gaming LLC";
 export const FOR_WHOM = "people aged 18 or older who live outside the UK and Europe";
 
 export const Page = ({ title, nav, children }: { title: string; nav: Child; children: Child }) => (

@@ -475,7 +475,7 @@ describe("someone who asked us to stop", () => {
 		const id = await world.idOf("round-1");
 		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
 		await world.dash(`/rounds/${id}/invite`, invite);
-		expect(world.mails[0]?.text).toContain("709 Stewart St");
+		expect(world.mails[0]?.text).toMatch(/\n\nTWO Gaming LLC$/);
 		await world.openDevice().go(stopLink(world.mails[0]?.text), { method: "POST" });
 		const page = await (await world.dash(`/rounds/${id}/invite`, invite)).text();
 		expect(page).toContain("asked us to stop");
