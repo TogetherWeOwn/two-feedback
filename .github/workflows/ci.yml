@@ -45,7 +45,9 @@ jobs:
       - run: pnpm wrangler d1 migrations apply two-feedback --remote
       - run: pnpm wrangler deploy
       # Reads Printify's product catalog and nothing else.
-      - run: printf %s "$PRINTIFY_CATALOG_TOKEN" | pnpm wrangler secret put PRINTIFY_CATALOG_TOKEN
+      - run: |
+          test -n "$PRINTIFY_CATALOG_TOKEN"
+          printf %s "$PRINTIFY_CATALOG_TOKEN" | pnpm wrangler secret put PRINTIFY_CATALOG_TOKEN
         env:
           PRINTIFY_CATALOG_TOKEN: ${{ secrets.PRINTIFY_CATALOG_TOKEN }}
       # The site answers, and the dashboard refuses anyone who hasn't signed in.

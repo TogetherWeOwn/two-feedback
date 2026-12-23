@@ -262,7 +262,16 @@ it("refresh sends a catalog GET and image cache rejects unsafe bytes and caches 
 	expect((await catalogImage(env, "t-shirt")).status).toBe(200);
 	expect((await catalogImage(env, "t-shirt")).status).toBe(200);
 	expect(image).toHaveBeenCalledTimes(1);
+	expect(image.mock.calls[0]).toMatchObject([expect.stringMatching(/\?s=320$/), {}]);
 	expect((await catalogImage(env, "unknown")).status).toBe(404);
+});
+
+it("a catalog answer that isn't JSON is never repeated in the log", async () => {
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	vi.stubGlobal("fetch", async () => new Response("PRIVATE"));
+	expect(await refreshCatalog({ ...env, PRINTIFY_CATALOG_TOKEN: "fixture-only" })).toBe(false);
+	expect(log.mock.calls).toEqual([["Catalog: kept the last good one. SyntaxError"]]);
+	log.mockRestore();
 });
 
 it("batch totals exclude other batches while results include all approved respondents", async () => {

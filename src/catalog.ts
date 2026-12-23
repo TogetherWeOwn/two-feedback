@@ -212,8 +212,11 @@ export async function refreshCatalog(env: Env) {
 		await replaceCatalog(env.DB, JSON.parse(new TextDecoder().decode(bytes)));
 		return true;
 	} catch (error) {
-		// Validation errors can repeat what Printify sent, so only their name is logged.
-		const why = error instanceof z.ZodError ? error.name : String(error).slice(0, 200);
+		// These two can repeat what Printify sent, so only their name is logged.
+		const why =
+			error instanceof z.ZodError || error instanceof SyntaxError
+				? error.name
+				: String(error).slice(0, 200);
 		console.error(`Catalog: kept the last good one. ${why}`);
 		return false;
 	}
@@ -259,11 +262,14 @@ export function rasterType(b: Uint8Array) {
 export async function catalogImage(env: Env, key: string) {
 	const product = (await catalogOf(env.DB)).find((p) => p.key === key);
 	if (!product?.image || !safeImage(product.image)) return new Response(null, { status: 404 });
-	const storage = `catalog-images/${await sha256(product.image)}`;
+	// Printify's originals run to several megabytes. This asks for its 320 pixel copy.
+	const small = new URL(product.image);
+	small.searchParams.set("s", "320");
+	const storage = `catalog-images/${await sha256(small.href)}`;
 	let cached = await env.MEDIA.get(storage);
 	if (!cached) {
 		try {
-			const response = await fetch(product.image, {
+			const response = await fetch(small.href, {
 				redirect: "manual",
 				signal: AbortSignal.timeout(10000),
 			});
