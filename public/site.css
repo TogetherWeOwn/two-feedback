@@ -268,7 +268,7 @@ progress::-moz-progress-bar {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
 	gap: 28px 20px;
-	padding-bottom: 60px;
+	padding-bottom: 100px;
 }
 
 @media (max-width: 620px) {
@@ -436,12 +436,19 @@ dialog::backdrop {
 	padding: 10px 16px;
 }
 
+.closer-top button {
+	flex: none;
+	white-space: nowrap;
+}
+
 .closer-bottom {
+	flex-wrap: wrap;
 	border-top: 1px solid var(--line);
 }
 
 .closer-bottom .answer-buttons {
-	flex: 0 1 560px;
+	flex: 1 1 0;
+	max-width: 560px;
 }
 
 .closer-main {
@@ -914,6 +921,7 @@ dd + dt {
 	z-index: 1;
 	inset: auto 0 0;
 	display: flex;
+	flex-wrap: wrap;
 	gap: 12px;
 	align-items: center;
 	min-height: 56px;
@@ -925,6 +933,84 @@ dd + dt {
 .bar p {
 	flex: 1;
 	margin: 0;
+}
+
+/* One line that slides sideways on a phone, so the reasons don't cover the work. */
+.why {
+	display: grid;
+	flex: 1 0 100%;
+	order: -2;
+	gap: 6px;
+	min-width: 0;
+}
+
+.why .picks {
+	flex-wrap: nowrap;
+	padding: 3px;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.why button {
+	flex: none;
+	padding: 6px 14px;
+}
+
+.chooser {
+	max-width: 960px;
+}
+
+/* The question fits on one line of a phone, next to Close. */
+.chooser h2 {
+	font-size: clamp(1.15rem, 5vw, 1.5rem);
+	text-wrap: balance;
+}
+
+.chooser .closer-main {
+	align-content: safe center;
+	justify-items: center;
+}
+
+.chooser .closer-bottom > button {
+	flex: 1;
+	min-height: 52px;
+}
+
+/* A pair leaves room to see every reason at once. */
+.chooser .why .picks {
+	flex-wrap: wrap;
+}
+
+.pair {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 12px;
+	width: 100%;
+}
+
+.pair button {
+	display: grid;
+	gap: 4px;
+	align-content: start;
+	width: 100%;
+	min-width: 0;
+	padding: 8px 8px 12px;
+	border-width: 2px;
+	line-height: 1.3;
+}
+
+.pair :is(img, .blank) {
+	width: 100%;
+	max-height: 52dvh;
+	margin-bottom: 4px;
+	aspect-ratio: 1;
+	border-radius: 6px;
+	object-fit: contain;
+}
+
+:is(.pair, .chooser .closer-bottom) > button[aria-pressed="true"] {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 2px var(--accent);
 }
 
 /* How far someone got, along the top edge of the bar. */
@@ -967,12 +1053,9 @@ dd + dt {
 		position: static;
 	}
 
-	.closer-bottom {
-		flex-wrap: wrap;
-	}
-
 	.closer-bottom > :is(.answer-buttons, span) {
 		flex: 1 0 100%;
+		max-width: none;
 		order: -1;
 	}
 

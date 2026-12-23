@@ -261,4 +261,27 @@ describe("publish", () => {
 		expect(uploads).toMatchObject([{ item: { title: "Lamp" } }]);
 		expect(JSON.stringify(uploads)).not.toMatch(/lamp\.py|"bell"/);
 	});
+
+	it("says which versions have a product photo, and publishing again can change it", async () => {
+		for (const version of [{}, { productPhoto: true }, { productPhoto: false }]) {
+			await write("merch/lamp", work(made, version));
+			expect(await run("publish", "merch/lamp")).toMatchObject({ ok: true });
+		}
+		expect(uploads).toMatchObject(
+			[false, true, false].map((productPhoto) => ({ item: { versions: [{ productPhoto }] } })),
+		);
+	});
+
+	it("refuses a product photo that isn't a picture, or a mark that isn't true or false", async () => {
+		const page = { src: "v1/1.html", alt: "A page", poster: "v1/1.webp" };
+		const photo = { src: "v1/1.webp", alt: "A lamp" };
+		const tryIt = async (version: object) => {
+			await write("merch/lamp", work(made, version), { "v1/1.html": "<p>Hi</p>" });
+			return (await check("merch/lamp")).ok;
+		};
+		expect(await tryIt({ productPhoto: true, media: [page, photo] })).toBe(false);
+		expect(await tryIt({ productPhoto: "yes" })).toBe(false);
+		expect(await tryIt({ productPhoto: true, media: [photo, page] })).toBe(true);
+		expect(await tryIt({ media: [page, photo] })).toBe(true);
+	});
 });

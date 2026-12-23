@@ -71,6 +71,8 @@ export const Version = z.strictObject({
 	about: z.string().max(600).default(""),
 	details: z.string().max(240).default(""),
 	media: z.array(Media).min(1).max(24),
+	/** Whoever publishes it says the first picture is a real Printify product photo. */
+	productPhoto: z.boolean().default(false),
 	options: Options.optional(),
 	picks: z.array(z.string().min(1).max(60)).max(40).default([]),
 	picksLabel: z.string().min(1).max(60).default("Tap your favorites"),
@@ -89,6 +91,10 @@ export const Item = z
 		versions: z.array(Version).min(1).max(20),
 	})
 	.refine((item) => unique(item.versions.map((v) => v.id)), "Two versions share an id")
+	.refine(
+		(item) => item.versions.every((v) => !v.productPhoto || isPicture(v.media[0]?.src ?? "")),
+		"A version with productPhoto starts with a picture, the product photo",
+	)
 	.refine(
 		(item) => item.versions.every((v, at) => at > 0 === Boolean(v.changed && v.why)),
 		"Every version after the first says what changed and why, and the first doesn't",

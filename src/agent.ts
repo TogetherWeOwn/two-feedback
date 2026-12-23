@@ -48,7 +48,7 @@ agent.put("/items/:type/:slug", async (c) => {
 		AND key NOT IN (SELECT value FROM json_each(?3))`;
 	const answered = await DB.prepare(
 		`SELECT key FROM versions v WHERE id IN (${dropped})
-		AND EXISTS (SELECT 1 FROM feedback WHERE version_id = v.id)`,
+		AND EXISTS (SELECT 1 FROM feedback WHERE version_id = v.id OR opponent_id = v.id)`,
 	)
 		.bind(type, slug, kept)
 		.first<string>("key");
@@ -84,13 +84,14 @@ agent.put("/items/:type/:slug", async (c) => {
 		...item.versions.map((version, at) =>
 			DB.prepare(
 				`INSERT INTO versions (item_id, key, number, made, about, details, media, options, picks,
-					picks_label, changed, why, is_held)
-				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+					picks_label, changed, why, is_product_photo, is_held)
+				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
 					(SELECT visibility <> 'private' FROM items WHERE type = ?1 AND slug = ?2))
 				ON CONFLICT DO UPDATE SET number = excluded.number, made = excluded.made,
 					about = excluded.about, details = excluded.details, media = excluded.media,
 					options = excluded.options, picks = excluded.picks, picks_label = excluded.picks_label,
-					changed = excluded.changed, why = excluded.why`,
+					changed = excluded.changed, why = excluded.why,
+					is_product_photo = excluded.is_product_photo`,
 			).bind(
 				type,
 				slug,
@@ -112,6 +113,7 @@ agent.put("/items/:type/:slug", async (c) => {
 				version.picksLabel,
 				version.changed ?? null,
 				version.why ?? null,
+				Number(version.productPhoto),
 			),
 		),
 	]);
@@ -149,11 +151,54 @@ function nameGuests() {
 const label = (version: Version, value: string | null) =>
 	version.options.find((option) => option.value === value)?.label ?? null;
 
-/** Every answer, under the version and the item it is about. */
-function readResults(items: Shown[], votes: Vote[]) {
+/** One version's side of a pair. */
+type Side = { vote: Vote; version: number; opponent: number; result: "won" | "lost" | "neither" };
+
+/** Each pair twice, once for either side. */
+function sidesOf(votes: Vote[]) {
+	return votes.flatMap((vote): Side[] => {
+		const { version_id: first, opponent_id: second, value } = vote;
+		if (second === null) return [];
+		const result = (choice: string) =>
+			value === "neither" ? "neither" : value === choice ? "won" : "lost";
+		return [
+			{ vote, version: first, opponent: second, result: result("first") },
+			{ vote, version: second, opponent: first, result: result("second") },
+		];
+	});
+}
+
+function tally(sides: Side[]) {
+	const count = (result: Side["result"]) => sides.filter((side) => side.result === result).length;
+	return { wins: count("won"), losses: count("lost"), neither: count("neither") };
+}
+
+/**
+ * Every answer, under the version and the item it is about. `items` has everything of the type,
+ * because an opponent can be another item. `slug` keeps only one item.
+ */
+function readResults(items: Shown[], votes: Vote[], slug?: string) {
 	const who = nameGuests();
-	const byVersion = Map.groupBy(votes, (vote) => vote.version_id);
+	const byVersion = Map.groupBy(
+		votes.filter((vote) => vote.opponent_id === null),
+		(vote) => vote.version_id,
+	);
+	const pairs = Map.groupBy(sidesOf(votes), (side) => side.version);
+	const nameOf = new Map(
+		items.flatMap((item) =>
+			versionsOf(item).map((version) => [
+				version.id,
+				{
+					item: `${item.type}/${item.slug}`,
+					title: item.title,
+					version: version.key,
+					isNewest: version === item.newest,
+				},
+			]),
+		),
+	);
 	return items
+		.filter((item) => !slug || item.slug === slug)
 		.map((item) => ({
 			item: `${item.type}/${item.slug}`,
 			title: item.title,
@@ -161,6 +206,7 @@ function readResults(items: Shown[], votes: Vote[]) {
 			versions: versionsOf(item)
 				.map((version) => {
 					const mine = byVersion.get(version.id) ?? [];
+					const sides = pairs.get(version.id) ?? [];
 					return {
 						version: version.key,
 						isNewest: version === item.newest,
@@ -177,11 +223,25 @@ function readResults(items: Shown[], votes: Vote[]) {
 							answer: label(version, vote.value),
 							picks: JSON.parse(vote.picks) as string[],
 							note: hideDetails(vote.note, vote.name),
+							reasons: JSON.parse(vote.reasons) as string[],
 							rickAdds: hideDetails(vote.owner_note, vote.name),
 						})),
+						wouldBuy: {
+							...tally(sides),
+							against: [...Map.groupBy(sides, (side) => side.opponent)].map(([id, against]) => ({
+								...nameOf.get(id),
+								...tally(against),
+								answers: against.map(({ vote, result }) => ({
+									from: who(vote),
+									result,
+									reasons: JSON.parse(vote.reasons) as string[],
+									rickAdds: hideDetails(vote.owner_note, vote.name),
+								})),
+							})),
+						},
 					};
 				})
-				.filter((version) => version.answers.length > 0),
+				.filter(({ answers, wouldBuy }) => answers.length > 0 || wouldBuy.against.length > 0),
 		}))
 		.filter((item) => item.versions.length > 0);
 }
@@ -243,7 +303,9 @@ agent.post("/batches/:id", async (c) => {
 
 agent.get("/results/:type/:slug?", async (c) => {
 	const { type, slug } = c.req.param();
-	const items = await itemsOf(c.env.DB, OWNER, type, slug ?? null);
-	if (items.length === 0) return c.json({ error: "Nothing there" }, 404);
-	return c.json({ items: readResults(items, await votesOn(c.env.DB, type, ["approved"])) });
+	const items = await itemsOf(c.env.DB, OWNER, type);
+	if (!items.some((item) => !slug || item.slug === slug)) {
+		return c.json({ error: "Nothing there" }, 404);
+	}
+	return c.json({ items: readResults(items, await votesOn(c.env.DB, type, ["approved"]), slug) });
 });

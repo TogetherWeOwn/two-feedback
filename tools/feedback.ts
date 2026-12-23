@@ -13,7 +13,7 @@ const HELP = `Usage: node tools/feedback.ts <command>
   batch <id>                    Read one batch
   start <id>                    Say that work on a batch started
   done <id> --summary <text>    Say what changed
-  results <type>[/<item>]       Read every approved answer
+  results <type>[/<item>]       Read every approved answer, and what people would buy
 
 A folder is <type>/<item>. FEEDBACK_KEY_FILE is a file with the key.
 check needs it only for an item that is not in published.txt and breaks a rule for new items.

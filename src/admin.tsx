@@ -140,25 +140,84 @@ type Waiting = {
 	newest: number;
 	media: string;
 	options: string;
+	reasons: string;
+	/** The other version of a pair, as JSON. */
+	opponent: string | null;
 };
 
-const coverFor = (row: Pick<Waiting, "version_id" | "media">) =>
+/** One of the versions a row is about. */
+type Side = Pick<Waiting, "type" | "slug" | "title" | "version_id" | "number" | "newest" | "media">;
+
+const coverFor = (row: Side) =>
 	coverOf({ id: row.version_id, media: JSON.parse(row.media) as Stored[] });
 
 const Said = ({
 	vote,
 	options,
 }: {
-	vote: Pick<Vote, "value" | "picks" | "note">;
+	vote: Pick<Vote, "value" | "picks" | "note" | "reasons">;
 	options: Option[];
 }) => {
 	const option = options.find(({ value }) => value === vote.value);
 	const picks = JSON.parse(vote.picks) as string[];
+	const reasons = JSON.parse(vote.reasons) as string[];
 	return (
 		<>
 			{option && <span class={`mark ${option.tone}`}>{option.label}</span>}
 			{picks.length > 0 && <span>Favorites: {picks.join(", ")}</span>}
+			{reasons.length > 0 && <span>Why: {reasons.join(", ")}</span>}
 			{vote.note && <q>{vote.note}</q>}
+		</>
+	);
+};
+
+const SideName = ({ side }: { side: Side }) => (
+	<strong>
+		<a href={`/works/${side.type}/${side.slug}`}>{side.title}</a>
+	</strong>
+);
+
+const olderName = ({ number }: Side) => (number === 1 ? "First version" : `Version ${number}`);
+
+/** What someone said about one version, or which of two they would buy. */
+const WaitingAnswer = ({ row }: { row: Waiting }) => {
+	if (!row.opponent) {
+		return (
+			<>
+				<Cover src={coverFor(row)} />
+				<span class="stack">
+					<SideName side={row} />
+					{row.number < row.newest && <small>{olderName(row)}</small>}
+					<Said vote={row} options={JSON.parse(row.options)} />
+				</span>
+			</>
+		);
+	}
+	const sides: [string, Side][] = [
+		["first", row],
+		["second", JSON.parse(row.opponent)],
+	];
+	return (
+		<>
+			<span class="stack">
+				{sides.map(([, side]) => (
+					<Cover src={coverFor(side)} />
+				))}
+			</span>
+			<span class="stack">
+				<small>Which one would you buy?</small>
+				{sides.map(([choice, side]) => (
+					<>
+						<SideName side={side} />
+						{side.newest > 1 && (
+							<small>{side.number < side.newest ? olderName(side) : "Newest"}</small>
+						)}
+						{row.value === choice && <span class="mark good">Would buy this one</span>}
+					</>
+				))}
+				{row.value === "neither" && <span class="mark bad">Neither</span>}
+				<Said vote={row} options={[]} />
+			</span>
 		</>
 	);
 };
@@ -181,16 +240,7 @@ const Sender = ({ rows }: { rows: [Waiting, ...Waiting[]] }) => {
 						<label class="answer">
 							<input type="hidden" name="shown" value={`${row.id}:${row.updated_at}`} />
 							<input type="checkbox" name="keep" value={String(row.id)} checked />
-							<Cover src={coverFor(row)} />
-							<span class="stack">
-								<strong>
-									<a href={`/works/${row.type}/${row.slug}`}>{row.title}</a>
-								</strong>
-								{row.number < row.newest && (
-									<small>{row.number === 1 ? "First version" : `Version ${row.number}`}</small>
-								)}
-								<Said vote={row} options={JSON.parse(row.options)} />
-							</span>
+							<WaitingAnswer row={row} />
 						</label>
 					))}
 				</div>
@@ -252,11 +302,15 @@ admin.get("/", async (c) => {
 	const { DB } = c.env;
 	const [waiting, approved, batches] = await DB.batch([
 		DB.prepare(
-			`SELECT f.id, f.updated_at, f.value, f.picks, f.note, f.is_confirmed,
+			`SELECT f.id, f.updated_at, f.value, f.picks, f.note, f.reasons, f.is_confirmed,
 				COALESCE(f.person_id || '/' || f.is_confirmed, 'device ' || f.session, 'answer ' || f.id) AS sender,
 				p.name, p.email, i.type, i.slug, i.title, v.id AS version_id, v.number, v.media,
 				(SELECT MAX(number) FROM versions WHERE item_id = i.id) AS newest,
-				COALESCE(v.options, t.options) AS options
+				COALESCE(v.options, t.options) AS options,
+				(SELECT json_object('version_id', o.id, 'type', oi.type, 'slug', oi.slug, 'title', oi.title,
+					'number', o.number, 'media', o.media,
+					'newest', (SELECT MAX(number) FROM versions WHERE item_id = oi.id))
+					FROM versions o JOIN items oi ON oi.id = o.item_id WHERE o.id = f.opponent_id) AS opponent
 			FROM feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
 			JOIN types t ON t.slug = i.type LEFT JOIN people p ON p.id = f.person_id
 			WHERE f.status = 'waiting' ORDER BY f.updated_at LIMIT 400`,
@@ -375,6 +429,10 @@ admin.post("/feedback", async (c) => {
 	);
 });
 
+/** The answers to each version on its own. Pairs aren't among them. */
+const answersOn = async (db: D1Database, type: string) =>
+	(await votesOn(db, type, ["approved", "waiting"])).filter((vote) => vote.opponent_id === null);
+
 /** How many more people like a version than don't. */
 const liking = (version: Version, votes: Vote[]) =>
 	votes.reduce((sum, { version_id, value }) => {
@@ -451,7 +509,7 @@ admin.get("/works/:type", async (c) => {
 	const [types, items, votes, readers, emails] = await Promise.all([
 		typesOf(DB, OWNER),
 		itemsOf(DB, OWNER, type),
-		votesOn(DB, type, ["approved", "waiting"]),
+		answersOn(DB, type),
 		countReaders(DB, type),
 		isOn(DB, "emails"),
 	]);
@@ -635,7 +693,7 @@ admin.get("/works/:type/:slug", async (c) => {
 	const { type, slug } = c.req.param();
 	const [[item], votes] = await Promise.all([
 		itemsOf(c.env.DB, OWNER, type, slug),
-		votesOn(c.env.DB, type, ["approved", "waiting"]),
+		answersOn(c.env.DB, type),
 	]);
 	if (!item) return c.notFound();
 	const url = `${c.env.SITE_URL}/${type}/${slug}`;
