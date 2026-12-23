@@ -456,7 +456,9 @@ describe("who can take part", () => {
 			form,
 			home: await (await device.go("/")).text(),
 			privacy: await (await device.go("/privacy")).text(),
+			page: await (await device.go("/merch")).text(),
 			invitation: await (await device.go(link)).text(),
+			settings: await (await world.dash("/settings")).text(),
 			dashboard: await (await world.dash("/people")).text(),
 			email: world.mails[0]?.text,
 			emailHtml: world.mails[0]?.html,
@@ -465,6 +467,57 @@ describe("who can take part", () => {
 			expect(text, where).toContain("18 or older");
 			expect(text, where).not.toMatch(AGE_AND_PLACE);
 		}
+	});
+
+	it("tells people how we use feedback beside the form, in invitations and in full", async () => {
+		const world = await openShop();
+		const device = world.openDevice();
+		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
+		const { link } = await world.invite(invite);
+		const [mail] = world.mails;
+		const texts = {
+			form: (await (await device.go("/merch")).text()).match(
+				/<template id="notice">.*?<\/template>/s,
+			)?.[0],
+			privacy: await (await device.go("/privacy")).text(),
+			invitation: await (await device.go(link)).text(),
+			email: mail?.text,
+			emailHtml: mail?.html,
+			settings: await (await world.dash("/settings")).text(),
+		};
+		for (const [where, text] of Object.entries(texts)) {
+			for (const said of [
+				"TWO Gaming LLC in the US uses",
+				"We rely on our interest in improving TWO",
+				"correction, restriction, transfer, deletion or to object",
+				"withdraw consent",
+				"complain to your local data protection authority",
+			]) {
+				expect(text, where).toContain(said);
+			}
+		}
+		expect(mail?.html).toContain('href="https://feedback.two.gg/you"');
+		expect(mail?.html).toContain('href="https://feedback.two.gg/privacy"');
+		expect(mail?.text).toContain("Your feedback (https://feedback.two.gg/you)");
+		expect(mail?.text).toContain("How we use feedback (https://feedback.two.gg/privacy)");
+	});
+
+	it("can read the full notice before they enter anything", async () => {
+		const world = await openShop();
+		const page = await (await world.openDevice().go("/merch")).text();
+		const [beforeItems] = page.split('id="items"');
+		expect(beforeItems?.replace(/<template.*<\/template>/s, "")).toContain('href="/privacy"');
+
+		const closed = openWorld();
+		await closed.show("private", ["fish", "lamp"]);
+		await closed.dash("/settings", { emails: "off" });
+		const kim = closed.openDevice();
+		expect((await kim.go("/privacy")).status).toBe(404);
+		const { link } = await closed.invite({ name: "Kim" });
+		expect(await (await kim.go(link)).text()).toContain('href="/privacy"');
+		expect((await kim.go("/privacy")).status).toBe(200);
+		vi.setSystemTime(Date.now() + 61 * 24 * 60 * 60 * 1000);
+		expect((await closed.openDevice().go("/privacy")).status).toBe(404);
 	});
 });
 

@@ -946,6 +946,9 @@ function start(page) {
 			"Email me when there's something new. I can stop these at any time.",
 		);
 		updatesLabel.hidden = !page.emails;
+		const notice = make("small", { className: "stack" });
+		notice.append(document.getElementById("notice").content.cloneNode(true));
+		for (const link of notice.querySelectorAll("a")) link.target = "_blank";
 		const human = make("div");
 		const problem = make("p", { role: "alert" });
 		const submit = make("button", { textContent: "Send my feedback" });
@@ -956,16 +959,11 @@ function start(page) {
 			make("p", {
 				textContent: "We only ask this once. After that, every answer saves by itself.",
 			}),
+			notice,
 			nameLabel,
 			emailLabel,
-			make("label", { className: "choice" }, mayTakePart, "I'm 18 or older"),
+			make("label", { className: "choice" }, mayTakePart, "I’m 18 or older."),
 			updatesLabel,
-			make(
-				"small",
-				{},
-				"Rick and our AI helper review your feedback. Please leave personal details out of your answers and notes. ",
-				make("a", { href: "/privacy", target: "_blank", textContent: "What we do with it" }),
-			),
 			human,
 			problem,
 			make(

@@ -30,7 +30,7 @@ import {
 	versionName,
 	versionsOf,
 } from "./items.ts";
-import { day, FOR_WHOM, Page, plural } from "./layout.tsx";
+import { day, FOR_WHOM, Notice, Page, plural } from "./layout.tsx";
 import { confirmMail, STOP, sendMail, signInMail } from "./mail.tsx";
 import {
 	DAY,
@@ -83,6 +83,12 @@ const SignIn = ({ emails }: { emails: boolean }) =>
 		<p>Were you invited? Open the link you were sent.</p>
 	);
 
+const PrivacyLink = () => (
+	<p>
+		<a href="/privacy">What we do with your feedback</a>
+	</p>
+);
+
 /** One picture for each type: the newest thing in it that this viewer may open. */
 async function coversOf(c: C, viewer: Viewer) {
 	const { results } = await c.env.DB.prepare(
@@ -103,11 +109,15 @@ async function coversOf(c: C, viewer: Viewer) {
 	return new Map(covers);
 }
 
-/** The privacy page becomes public when Rick opens the first item or turns emails on, never before. */
+/** The privacy page becomes public when Rick opens an item, turns emails on or invites someone, never before. */
 async function showsPrivacy(db: D1Database, { session }: Viewer) {
 	if (session) return true;
 	const open = await db
-		.prepare("SELECT 1 FROM items WHERE visibility <> 'private' LIMIT 1")
+		.prepare(
+			`SELECT 1 FROM items WHERE visibility <> 'private'
+			UNION ALL SELECT 1 FROM links WHERE kind = 'invite' AND expires_at > ? LIMIT 1`,
+		)
+		.bind(Date.now())
 		.first();
 	return open !== null || isOn(db, "emails");
 }
@@ -169,9 +179,10 @@ site.get("/privacy", async (c) => {
 	return c.html(
 		<Page title="What we do with your feedback" nav={<Nav />}>
 			<h1>What we do with your feedback</h1>
+			<Notice isFull />
 			<p>
-				TWO Gaming LLC runs TWO Feedback. For now, it's for {FOR_WHOM}. Please leave names, contact
-				details, anything sensitive and anything about children out of your answers.
+				Please leave names, contact details, anything sensitive and anything about children out of
+				your answers.
 			</p>
 			<h2>What we keep</h2>
 			<ul>
@@ -354,6 +365,7 @@ site.get("/you", async (c) => {
 				<button type="submit">Forget this browser</button>
 			</form>
 			{!person && <SignIn emails={emails} />}
+			{!person && emails && <PrivacyLink />}
 		</Page>,
 	);
 });
@@ -518,9 +530,13 @@ site.get("/in/:token", async (c) => {
 			<form method="post">
 				<button type="submit">{confirms ? "Confirm my feedback" : "Take a look"}</button>
 			</form>
-			<p>
-				For {FOR_WHOM}. <a href="/privacy">What we do with your feedback</a>
-			</p>
+			{link.kind === "invite" ? (
+				<Notice />
+			) : (
+				<p>
+					For {FOR_WHOM}. <a href="/privacy">What we do with your feedback</a>
+				</p>
+			)}
 		</Page>,
 	);
 });
@@ -707,6 +723,7 @@ const Private = ({ emails }: { emails: boolean }) => (
 	<Page title="This page is private" nav={<Nav />}>
 		<h1>This page is private.</h1>
 		<SignIn emails={emails} />
+		{emails && <PrivacyLink />}
 	</Page>
 );
 
@@ -739,6 +756,10 @@ async function showType(c: C) {
 		>
 			<h1>{about.title}</h1>
 			<p class="lead">{about.description}</p>
+			<PrivacyLink />
+			<template id="notice">
+				<Notice />
+			</template>
 			<div id="items" data-type={type} data-title={about.title}>
 				<p role="status">Loading…</p>
 			</div>

@@ -20,7 +20,7 @@ import {
 	versionsOf,
 	WHO,
 } from "./items.ts";
-import { COMPANY, day, FOR_WHOM, Page, plural, time } from "./layout.tsx";
+import { COMPANY, day, FOR_WHOM, Notice, Page, plural, time } from "./layout.tsx";
 import {
 	confirmMail,
 	inviteMail,
@@ -604,7 +604,7 @@ admin.get("/works/:type", async (c) => {
 			{emails && readers > 0 && (
 				<form method="post" action={`/works/${type}/announce`} class="card stack">
 					<h2>Tell people there's something new</h2>
-					<Preview mail={newsMail(about.title, about.description, url)} />
+					<Preview site={c.env.SITE_URL} mail={newsMail(about.title, about.description, url)} />
 					<button type="submit">Email {plural(readers, "person", "people")}</button>
 				</form>
 			)}
@@ -958,12 +958,13 @@ admin.post("/people/:id", async (c) => {
 	return c.redirect("/people", 303);
 });
 
-const Preview = ({ mail }: { mail: Mail }) => (
+const Preview = ({ mail, site }: { mail: Mail; site: string }) => (
 	<div class="mail stack">
 		<strong>{mail.subject}</strong>
 		<span>{mail.text}</span>
 		<span>[{mail.button.label}]</span>
 		<span>{mail.after}</span>
+		{mail.hasNotice && <Notice site={site} />}
 		{mail.canStop && <span>[{STOP}]</span>}
 		<span>[What we do with your feedback]</span>
 		<span>{COMPANY}</span>
@@ -986,14 +987,15 @@ admin.get("/settings", async (c) => {
 				</button>
 			</form>
 			<h2>When someone sends feedback</h2>
-			<Preview mail={confirmMail(url, true)} />
+			<Preview site={url} mail={confirmMail(url, true)} />
 			<h2>When someone asks to sign in</h2>
-			<Preview mail={signInMail(url)} />
+			<Preview site={url} mail={signInMail(url)} />
 			<h2>When you invite someone</h2>
-			<Preview mail={inviteMail(url)} />
+			<Preview site={url} mail={inviteMail(url)} />
 			<h2>When you tell people about something new</h2>
 			<p>Only people who asked for these get them. Each one has a link that stops them.</p>
 			<Preview
+				site={url}
 				mail={newsMail("Merch", "Shirts, hats, mugs, desk mats and more.", `${url}/merch`)}
 			/>
 		</Admin>,

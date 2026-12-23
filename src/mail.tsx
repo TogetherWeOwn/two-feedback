@@ -1,5 +1,5 @@
 import type { Child } from "hono/jsx";
-import { COMPANY, FOR_WHOM } from "./layout.tsx";
+import { COMPANY, FOR_WHOM, Notice, noticeText } from "./layout.tsx";
 import { keepStopLink } from "./people.ts";
 
 export type Mail = {
@@ -9,6 +9,8 @@ export type Mail = {
 	after: string;
 	/** Invitations and news can be stopped. Answers to something the person just did can't. */
 	canStop: boolean;
+	/** Someone who was invited hasn't seen what we do with feedback yet. */
+	hasNotice?: true;
 };
 
 const FROM = { email: "feedback@two.gg", name: "Together We Own" };
@@ -40,6 +42,7 @@ export const inviteMail = (url: string): Mail => ({
 	button: { label: "Take a look", url },
 	after: `Rick gave us your address for this invitation. It's up to you whether you take part, and it's for ${FOR_WHOM}. The link works for 60 days and is only for you, so please don't pass it on.`,
 	canStop: true,
+	hasNotice: true,
 });
 
 export const newsMail = (title: string, description: string, url: string): Mail => ({
@@ -72,6 +75,11 @@ export async function sendMail(env: Env, to: { email: string; stop_token: string
 				</a>
 			</Row>
 			<Row>{mail.after}</Row>
+			{mail.hasNotice && (
+				<div style="font:14px/1.5 Arial,sans-serif;color:#1c1614">
+					<Notice site={env.SITE_URL} />
+				</div>
+			)}
 			<Row>
 				{stopUrl && (
 					<>
@@ -90,6 +98,7 @@ export async function sendMail(env: Env, to: { email: string; stop_token: string
 		mail.text,
 		`${mail.button.label}: ${mail.button.url}`,
 		mail.after,
+		mail.hasNotice && noticeText(env.SITE_URL),
 		stopUrl && `${STOP}: ${stopUrl}`,
 		`What we do with your feedback: ${privacyUrl}`,
 		COMPANY,
