@@ -45,7 +45,7 @@ An item is one creative work: a shirt, a character, a logo, a film. It is a fold
 | `set`                       | Optional. A name for works that were made together.                                                                                                      |
 | `isOnSale`                  | `true` only if people can buy it now.                                                                                                                    |
 | `ownerNote`                 | Only Rick sees it, in the dashboard. What Rick said about it before, where it came from, a trademark question.                                           |
-| `versions`                  | Oldest first. A new version is added at the end.                                                                                                         |
+| `versions`                  | Oldest first. A new version is added at the end. People see it once Rick shows it.                                                                       |
 | `versions[].id`             | `v1`, `v2` and so on. It never changes once the item is published.                                                                                       |
 | `versions[].made`           | The date it was made.                                                                                                                                    |
 | `versions[].about`          | One to three sentences for a guest.                                                                                                                      |

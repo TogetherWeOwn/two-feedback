@@ -7,6 +7,7 @@ import { sendMedia } from "./files.ts";
 import type { Option } from "./format.ts";
 import {
 	coverOf,
+	heldItems,
 	type Item,
 	isVisibility,
 	itemsOf,
@@ -262,6 +263,7 @@ admin.get("/", async (c) => {
 			GROUP BY b.id ORDER BY b.done_at IS NOT NULL, b.created_at DESC LIMIT 20`,
 		),
 	]);
+	const held = await heldItems(DB);
 	const senders = [...Map.groupBy(rowsOf<Waiting>(waiting), (row) => row.sender).values()];
 	const ready = rowsOf<{ type: string; title: string; answers: number }>(approved);
 	const sent = rowsOf<BatchRow>(batches);
@@ -276,6 +278,27 @@ admin.get("/", async (c) => {
 			{senders.map((rows) => (
 				<Sender rows={rows as [Waiting, ...Waiting[]]} />
 			))}
+			{held.length > 0 && (
+				<>
+					<h2>New versions only you can see</h2>
+					<div class="tiles">
+						{held.map((item) => (
+							<form method="post" action={`/works/${item.type}/${item.slug}/show`} class="tile">
+								<a href={`/works/${item.type}/${item.slug}`}>
+									<Cover src={coverOf(item.newest)} />
+									<strong>{item.title}</strong>
+									<small>{item.newest.changed}</small>
+								</a>
+								<input type="hidden" name="upto" value={String(item.newest.number)} />
+								<input type="hidden" name="back" value="/" />
+								<button type="submit" class="quiet">
+									Let people see it
+								</button>
+							</form>
+						))}
+					</div>
+				</>
+			)}
 			{ready.length > 0 && <h2>Approved</h2>}
 			{ready.map(({ type, title, answers }) => (
 				<form method="post" action={`/works/${type}/send`} class="card row">
@@ -564,7 +587,10 @@ const VersionResult = ({
 			<Cover src={coverOf(version)} />
 			<div class="stack">
 				<h3>{versionName(item, version) || "What people say"}</h3>
-				<small>Made {day(version.made)}</small>
+				<small>
+					Made {day(version.made)}
+					{version.isHeld && " · Only you can see this version"}
+				</small>
 				{version.changed && (
 					<p>
 						Changed: {version.changed} Why: {version.why}
@@ -629,6 +655,13 @@ admin.get("/works/:type/:slug", async (c) => {
 				)}
 				<button type="submit">Save</button>
 			</form>
+			{item.visibility !== "private" && versionsOf(item).some(({ isHeld }) => isHeld) && (
+				<form method="post" action={`/works/${type}/${slug}/show`} class="card row">
+					<p>People can't see the newest version yet.</p>
+					<input type="hidden" name="upto" value={String(item.newest.number)} />
+					<button type="submit">Let people see it</button>
+				</form>
+			)}
 			{item.ownerNote && (
 				<div class="card stack">
 					<h2>Notes only you see</h2>
@@ -640,6 +673,19 @@ admin.get("/works/:type/:slug", async (c) => {
 			))}
 		</Admin>,
 	);
+});
+
+/** Shows people the versions Rick was looking at, and none that came later. */
+admin.post("/works/:type/:slug/show", async (c) => {
+	const { type, slug } = c.req.param();
+	const form = await c.req.formData();
+	await c.env.DB.prepare(
+		`UPDATE versions SET is_held = 0 WHERE number <= ?
+		AND item_id = (SELECT id FROM items WHERE type = ? AND slug = ?)`,
+	)
+		.bind(Number(form.get("upto")), type, slug)
+		.run();
+	return c.redirect(form.get("back") === "/" ? "/" : `/works/${type}/${slug}`, 303);
 });
 
 const describe = (person: Person) =>

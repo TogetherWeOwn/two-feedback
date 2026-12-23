@@ -26,7 +26,10 @@ agent.use(async (c, next) => {
 	return next();
 });
 
-/** Publishes an item, or changes it. A new one is private. */
+/**
+ * Publishes an item, or changes it. A new one is private. A new version of one that people can
+ * already see is held, so Rick always sees it first.
+ */
 agent.put("/items/:type/:slug", async (c) => {
 	const { type, slug } = c.req.param();
 	if (!Slug.safeParse(type).success || !Slug.safeParse(slug).success || RESERVED.includes(type)) {
@@ -81,8 +84,9 @@ agent.put("/items/:type/:slug", async (c) => {
 		...item.versions.map((version, at) =>
 			DB.prepare(
 				`INSERT INTO versions (item_id, key, number, made, about, details, media, options, picks,
-					picks_label, changed, why)
-				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+					picks_label, changed, why, is_held)
+				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+					(SELECT visibility <> 'private' FROM items WHERE type = ?1 AND slug = ?2))
 				ON CONFLICT DO UPDATE SET number = excluded.number, made = excluded.made,
 					about = excluded.about, details = excluded.details, media = excluded.media,
 					options = excluded.options, picks = excluded.picks, picks_label = excluded.picks_label,
@@ -110,7 +114,12 @@ agent.put("/items/:type/:slug", async (c) => {
 			),
 		),
 	]);
-	return c.json({ url: `${SITE_URL}/${type}/${slug}` });
+	const isHeld = await DB.prepare(
+		`SELECT 1 FROM versions WHERE item_id = (${stored}) AND is_held = 1 LIMIT 1`,
+	)
+		.bind(type, slug)
+		.first();
+	return c.json({ url: `${SITE_URL}/${type}/${slug}`, isHeld: isHeld !== null });
 });
 
 agent.put("/files/:hash", async (c) => {

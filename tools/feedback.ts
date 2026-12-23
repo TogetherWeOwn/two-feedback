@@ -65,7 +65,7 @@ async function readItem(given: string) {
 }
 
 const Published = z.union([
-	z.object({ url: z.string() }),
+	z.object({ url: z.string(), isHeld: z.boolean() }),
 	z.object({ missing: z.array(z.string()) }),
 ]);
 
@@ -87,7 +87,7 @@ async function publish(folder: string) {
 		result = await put();
 	}
 	if ("missing" in result) throw new Error(`${folder}: some files did not arrive`);
-	return result.url;
+	return result.isHeld ? `${result.url} (new version waits for Rick)` : result.url;
 }
 
 async function inParallel<T>(list: T[], workers: number, work: (one: T) => Promise<void>) {

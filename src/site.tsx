@@ -542,6 +542,7 @@ const versionJson = (item: Item, version: Version) => ({
 	picksLabel: version.picksLabel,
 	changed: version.changed,
 	why: version.why,
+	...(version.isHeld && { isHeld: true }),
 });
 
 /** A person can answer with one tap once we know them and they said this is for them. */

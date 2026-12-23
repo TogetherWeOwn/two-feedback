@@ -93,9 +93,36 @@ describe("publishing", () => {
 		await world.publish("fish", item("Fish"));
 		const device = world.openDevice();
 		expect((await device.go("/merch")).status).toBe(404);
-		await world.show("public", ["fish"]);
 		await world.publish("fish", item("Fish", 2));
+		await world.show("public", ["fish"]);
 		expect((await device.items()).items[0]?.versions).toHaveLength(2);
+		await world.publish("fish", item("A better fish", 2));
+		expect((await device.items()).items[0]?.title).toBe("A better fish");
+	});
+
+	it("keeps a new version of something people can see for Rick, until Rick shows it", async () => {
+		const world = await openShop();
+		const device = world.openDevice();
+		await device.submit({ "lamp/v1": love });
+		await world.publish("lamp", item("Lamp", 2));
+		const seen = async (who: typeof device) =>
+			(await who.items()).items.find(({ id }) => id === "lamp")?.versions.map(({ ref }) => ref);
+		const rick = await world.openAsRick();
+		expect(await seen(device)).toEqual(["lamp/v1"]);
+		expect(await seen(rick)).toEqual(["lamp/v2", "lamp/v1"]);
+		expect(await (await device.go("/")).text()).toContain("1 of 2 left");
+		expect(await device.answer({ "lamp/v2": love })).toMatchObject({ status: 409 });
+		const picture = (await rick.items()).items.find(({ id }) => id === "lamp")?.versions[0]
+			?.media[0]?.src;
+		expect((await device.go(picture ?? "")).status).toBe(404);
+
+		expect(await (await world.dash("/")).text()).toContain("What changed in v2");
+		await world.publish("lamp", item("Lamp", 3));
+		// Rick was looking at version 2 when version 3 arrived.
+		await world.dash("/works/merch/lamp/show", { upto: "2", back: "/" });
+		expect(await seen(device)).toEqual(["lamp/v2", "lamp/v1"]);
+		expect((await device.go(picture ?? "")).status).toBe(200);
+		expect(await (await device.go("/")).text()).toContain("2 things");
 	});
 
 	it("keeps the answers when an item gets a new version or a better name", async () => {
@@ -103,6 +130,7 @@ describe("publishing", () => {
 		const device = world.openDevice();
 		await device.submit({ "lamp/v1": love });
 		await world.publish("lamp", item("A better lamp", 2));
+		await world.dash("/works/merch/lamp/show", { upto: "2" });
 		expect((await device.items()).mine).toEqual({ "lamp/v1": love });
 		await world.decide("approve");
 		expect(await (await world.agent("/results/merch/lamp")).json()).toMatchObject({

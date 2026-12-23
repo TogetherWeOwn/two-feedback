@@ -28,6 +28,8 @@ export type Version = {
 	picksLabel: string;
 	changed: string | null;
 	why: string | null;
+	/** Only Rick can see this version so far. */
+	isHeld: boolean;
 };
 
 export type Item = {
@@ -68,6 +70,7 @@ type Row = {
 	picks_label: string;
 	changed: string | null;
 	why: string | null;
+	is_held: number;
 };
 
 export const OWNER = "owner";
@@ -80,6 +83,10 @@ export function mayOpen(viewer: Viewer | typeof OWNER) {
 	else if (person?.is_invited && !person.is_blocked) allowed.push("invited");
 	return JSON.stringify(allowed);
 }
+
+/** 1 for Rick, who also sees versions that wait to be shown. */
+const seesHeld = (viewer: Viewer | typeof OWNER) =>
+	Number(viewer === OWNER || viewer.person?.is_owner === 1);
 
 const readVersion = (row: Row): Version => ({
 	id: row.id,
@@ -95,6 +102,7 @@ const readVersion = (row: Row): Version => ({
 	picksLabel: row.picks_label,
 	changed: row.changed,
 	why: row.why,
+	isHeld: row.is_held === 1,
 });
 
 /** The items of one type that someone may open, newest first. */
@@ -108,13 +116,14 @@ export async function itemsOf(
 		.prepare(
 			`SELECT i.id AS item_id, i.type, i.slug, i.title, i.kind, i.made_with, i.is_on_sale, i.owner_note,
 				i.visibility, v.id, v.key, v.number, v.made, v.about, v.details, v.media,
-				COALESCE(v.options, t.options) AS options, v.picks, v.picks_label, v.changed, v.why
+				COALESCE(v.options, t.options) AS options, v.picks, v.picks_label, v.changed, v.why,
+				v.is_held
 			FROM items i JOIN types t ON t.slug = i.type JOIN versions v ON v.item_id = i.id
 			WHERE i.type = ?1 AND (?2 IS NULL OR i.slug = ?2)
-			AND i.visibility IN (SELECT value FROM json_each(?3))
+			AND i.visibility IN (SELECT value FROM json_each(?3)) AND v.is_held <= ?4
 			ORDER BY v.number DESC`,
 		)
-		.bind(type, slug, mayOpen(viewer))
+		.bind(type, slug, mayOpen(viewer), seesHeld(viewer))
 		.all<Row>();
 	const items = new Map<number, Item>();
 	for (const row of results) {
@@ -182,15 +191,30 @@ export async function findMedia(
 	const media = await db
 		.prepare(
 			`SELECT v.media FROM versions v JOIN items i ON i.id = v.item_id
-			WHERE v.id = ? AND i.visibility IN (SELECT value FROM json_each(?))`,
+			WHERE v.id = ? AND i.visibility IN (SELECT value FROM json_each(?)) AND v.is_held <= ?`,
 		)
-		.bind(versionId, mayOpen(viewer))
+		.bind(versionId, mayOpen(viewer), seesHeld(viewer))
 		.first<string>("media");
 	const [, at, isPoster] = name.match(/^(\d+)(-poster)?\.\w+$/) ?? [];
 	const file = (JSON.parse(media ?? "[]") as Stored[])[Number(at)];
 	const hash = isPoster ? file?.posterHash : file?.hash;
 	const type = contentType((isPoster ? file?.poster : file?.src) ?? "");
 	return hash && type ? { hash, type } : null;
+}
+
+/** Items with a version that only Rick can see, although people can open the item. */
+export async function heldItems(db: D1Database) {
+	const { results } = await db
+		.prepare(
+			`SELECT i.type, i.slug FROM items i WHERE i.visibility <> 'private'
+			AND EXISTS (SELECT 1 FROM versions WHERE item_id = i.id AND is_held = 1)
+			ORDER BY i.type, i.title LIMIT 60`,
+		)
+		.all<{ type: string; slug: string }>();
+	const items = await Promise.all(
+		results.map(async ({ type, slug }) => (await itemsOf(db, OWNER, type, slug))[0]),
+	);
+	return items.filter((item) => item !== undefined);
 }
 
 export async function typesOf(db: D1Database, viewer: Viewer | typeof OWNER) {

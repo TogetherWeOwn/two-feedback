@@ -178,11 +178,11 @@ export async function countAnswered(db: D1Database, viewer: Viewer, allowed: str
 			`SELECT i.type, COUNT(DISTINCT i.id) AS items,
 				COUNT(DISTINCT CASE WHEN f.id IS NOT NULL THEN i.id END) AS answered
 			FROM items i JOIN versions v ON v.item_id = i.id
-				AND v.number = (SELECT MAX(number) FROM versions WHERE item_id = i.id)
+				AND v.number = (SELECT MAX(number) FROM versions WHERE item_id = i.id AND is_held <= ?4)
 			LEFT JOIN feedback f ON f.version_id = v.id AND ${MINE}
 			WHERE i.visibility IN (SELECT value FROM json_each(?3)) GROUP BY i.type`,
 		)
-		.bind(...isMine(viewer), allowed)
+		.bind(...isMine(viewer), allowed, viewer.person?.is_owner ?? 0)
 		.all<{ type: string; items: number; answered: number }>();
 	return new Map(results.map((row) => [row.type, row]));
 }

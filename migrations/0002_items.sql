@@ -55,6 +55,8 @@ CREATE TABLE versions (
 	picks_label TEXT NOT NULL,
 	changed TEXT,
 	why TEXT,
+	-- A new version of something people can already see waits here until Rick shows it.
+	is_held INTEGER NOT NULL,
 	UNIQUE (item_id, key)
 );
 

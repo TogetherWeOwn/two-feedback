@@ -646,6 +646,8 @@ function start(page) {
 					"div",
 					{ className: "only-you stack" },
 					make("strong", { textContent: "Only you see this" }),
+					version.isHeld &&
+						make("p", { textContent: "People can't see this version until you show it to them." }),
 					item.said && make("p", { textContent: item.said }),
 					make(
 						"p",
