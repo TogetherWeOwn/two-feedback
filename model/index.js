@@ -100,6 +100,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 		orbit.setBeside(compare.corners);
 
 		let shown = meshes;
+		let picked = {};
 		let isTurning = false;
 
 		const loop = makeLoop(renderer, view, {
@@ -149,21 +150,34 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			beside.textContent = compare.isCoin() ? "Next to a coin" : "Next to a person";
 		}
 
-		const sizeOf = (box) => box.getSize(new Vector3()).length();
+		const poseCount = Math.max(model.poses.length, 1);
+		/** How much of a box can be seen from its three sides together. */
+		const facesOf = ({ x, y, z }) => x * y + y * z + z * x;
 		/**
-		 * Whether these meshes can be seen for all of a pose or movement: it never hides them, and they
-		 * don't travel so far that they are only a dot.
+		 * Which poses and movements show these meshes the whole time, and which one to look at them in.
+		 * One doesn't count when it hides them, folds them flat, or carries them so far that they are only
+		 * a dot.
 		 */
-		function stays(some, pose) {
-			const way = new Box3();
-			let least = Number.POSITIVE_INFINITY;
-			const look = () => {
-				const box = measure(some, 500);
-				way.union(box);
-				least = Math.min(least, sizeOf(box));
-			};
-			poses.visit(look, { pose, count: 24 });
-			return least > sizeOf(way) / 8;
+		function whereToSee(some) {
+			const views = Array.from({ length: poseCount }, (_, pose) => {
+				const way = new Box3();
+				const sizes = [];
+				const look = () => {
+					const box = measure(some, 500);
+					way.union(box);
+					sizes.push(box.getSize(new Vector3()));
+				};
+				poses.visit(look, { pose, count: 24 });
+				const faces = sizes.map(facesOf);
+				const reach = way.getSize(new Vector3()).length();
+				const isNear = sizes.every((size) => size.length() > reach / 8);
+				return { least: Math.min(...faces), most: Math.max(...faces), isNear };
+			});
+			const best = Math.max(...views.map(({ most }) => most));
+			const shows = views.map(({ least, isNear }) => isNear && least > best / 16);
+			const still = shows.findIndex((isGood, at) => isGood && model.poses[at]?.isStill);
+			const any = shows.indexOf(true);
+			return { shows, home: [still, any].find((at) => at >= 0) };
 		}
 
 		let posed = 0;
@@ -173,24 +187,20 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			pause.hidden = !poses.canMove();
 		}
 
-		/** The poses in the order to try them for a part: the still ones first. */
-		const isStill = (at) => Number(model.poses[at].isStill);
-		const order = [...model.poses.keys()].sort((a, b) => isStill(b) - isStill(a));
-		/** Each part, with the pose to look at it in when the chosen one doesn't show it. */
 		const choosable = [{ name: "Everything", some: meshes }];
 		for (const [name, nodes] of parts) {
 			const inside = new Set();
 			for (const node of nodes) node.traverse((one) => inside.add(one));
 			const some = meshes.filter((mesh) => inside.has(mesh));
-			const home = (order.length > 0 ? order : [0]).find((at) => stays(some, at));
-			if (home !== undefined) choosable.push({ name, some, home });
+			const { shows, home } = whereToSee(some);
+			if (home !== undefined) choosable.push({ name, some, shows, home });
 		}
 		function showPart(at) {
-			const { some, home } = choosable[at];
-			shown = some;
-			if (at > 0 && !stays(some, posed)) {
-				takePose(home);
-				pose.mark(home);
+			picked = choosable[at];
+			shown = picked.some;
+			if (picked.shows && !picked.shows[posed]) {
+				takePose(picked.home);
+				pose.mark(picked.home);
 			}
 			surface.showOnly(shown);
 			focus();
@@ -214,7 +224,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			model.poses.map(({ clip }) => clip.name),
 			redraw((at) => {
 				takePose(at);
-				if (shown === meshes || stays(shown, at)) {
+				if (!picked.shows || picked.shows[at]) {
 					// A crouch is lower than a stand, so the camera follows.
 					focus(20_000);
 					orbit.refit();
