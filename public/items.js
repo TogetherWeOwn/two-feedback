@@ -52,6 +52,12 @@ function start(page) {
 	// ---- Answers -----------------------------------------------------------------------------
 
 	const unsent = readDrafts(stored(localStorage, STORE)?.answers, items, page.hasPairs);
+	// A product can be withdrawn before a pick of it was sent. The site would refuse it.
+	for (const [ref, answer] of Object.entries(unsent)) {
+		if (!ref.endsWith("/@interest")) continue;
+		const isOffered = (key) => page.catalog.some((p) => p.key === key && p.available);
+		answer.picks = answer.picks.filter((key) => isOffered(key) || mine[ref]?.picks.includes(key));
+	}
 	const answerTo = (ref) => unsent[ref] ?? mine[ref] ?? EMPTY;
 	const isAnswered = (item) => current(item).every((v) => !isEmpty(answerTo(v.ref)));
 	const isNewSinceAnswer = (item) =>

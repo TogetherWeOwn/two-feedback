@@ -377,3 +377,37 @@ it("the 08:00 scheduled catalog outage does not block approved batch delivery", 
 	expect(world.hooks).toHaveLength(1);
 	expect(await catalogOf(env.DB)).toEqual(prior);
 });
+
+it("leaves out an odd product, and keeps one with hundreds of photos", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const many = Array.from({ length: 428 }, () => catalog[0]?.images[0] ?? "");
+	const good = Array.from({ length: 10 }, (_, i) => ({
+		...catalog[0],
+		id: 1000 + i,
+		images: many,
+	}));
+	const odd = { ...catalog[0], id: 2000, brand: null };
+	await replaceCatalog(env.DB, [...good, odd]);
+	const ids = (await catalogOf(env.DB)).flatMap((p) => p.blueprintIds);
+	expect(ids).toHaveLength(10);
+	expect(ids).not.toContain(2000);
+	expect(warn).toHaveBeenCalledWith("Catalog: left out 1 of 11 products");
+	await expect(replaceCatalog(env.DB, [...good.slice(0, 8), odd])).rejects.toThrow("Too many");
+});
+
+it("fetches the first catalog without waiting for 08:00", async () => {
+	const at = new Date();
+	at.setUTCHours(14, 0, 0, 0);
+	const fetcher = vi.fn(async () => Response.json(catalog));
+	vi.stubGlobal("fetch", fetcher);
+	const run = () =>
+		worker.scheduled(createScheduledController({ scheduledTime: at }), {
+			...env,
+			PRINTIFY_CATALOG_TOKEN: "fixture-only",
+		});
+	await run();
+	expect((await catalogOf(env.DB)).length).toBeGreaterThan(0);
+	const calls = fetcher.mock.calls.length;
+	await run();
+	expect(fetcher.mock.calls.length).toBe(calls);
+});

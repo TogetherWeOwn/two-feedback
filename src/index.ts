@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { admin } from "./admin.tsx";
 import { agent } from "./agent.ts";
-import { refreshCatalog } from "./catalog.ts";
+import { catalogOf, refreshCatalog } from "./catalog.ts";
 import { notFound, site } from "./site.tsx";
 import { tick } from "./work.ts";
 
@@ -42,6 +42,8 @@ export default {
 	async scheduled(event, env) {
 		const at = new Date(event.scheduledTime);
 		await tick(env, at);
-		if (at.getUTCHours() === 8 && at.getUTCMinutes() < 5) await refreshCatalog(env);
+		const isDaily = at.getUTCHours() === 8 && at.getUTCMinutes() < 5;
+		// A new site doesn't wait until 08:00 for its first catalog.
+		if (isDaily || !(await catalogOf(env.DB)).length) await refreshCatalog(env);
 	},
 } satisfies ExportedHandler<Env>;

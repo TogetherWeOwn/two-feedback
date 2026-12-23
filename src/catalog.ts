@@ -6,7 +6,8 @@ const Blueprint = z.object({
 	id: z.int().positive(),
 	title: z.string().trim().min(1).max(500),
 	brand: z.string().max(200),
-	images: z.array(z.string().max(2048)).min(1).max(100),
+	// Some shirts have over 400 photos, one for each color and side.
+	images: z.array(z.string().max(2048)).min(1).max(5000),
 });
 export type Product = {
 	key: string;
@@ -142,11 +143,18 @@ export function safeImage(url: string) {
 }
 
 export function normalizeCatalog(input: unknown): Product[] {
-	const rows = z.array(Blueprint).min(1).max(10000).parse(input);
+	const given = z.array(z.unknown()).min(1).max(10000).parse(input);
+	// One odd product is left out. When more than one in ten is odd, the whole answer is suspect.
+	const rows = given.flatMap((row) => {
+		const { data } = Blueprint.safeParse(row);
+		return data?.images.every(safeImage) ? [data] : [];
+	});
+	const skipped = given.length - rows.length;
+	if (skipped > given.length / 10) throw new Error("Too many odd products");
+	if (skipped) console.warn(`Catalog: left out ${skipped} of ${given.length} products`);
 	if (new Set(rows.map((r) => r.id)).size !== rows.length) throw new Error("Duplicate blueprint");
 	const groups = new Map<string, Product>();
 	for (const row of rows.sort((a, b) => a.id - b.id)) {
-		if (!row.images.every(safeImage)) throw new Error("Unsafe catalog image");
 		const [key, name, kind] = classify(row.title, row.id);
 		const group = groups.get(key) ?? {
 			key,
@@ -199,11 +207,14 @@ export async function refreshCatalog(env: Env) {
 			redirect: "manual",
 			signal: AbortSignal.timeout(20000),
 		});
-		if (!response.ok) return false;
+		if (!response.ok) throw new Error(`Status ${response.status}`);
 		const bytes = await boundedBody(response, 12 * 1024 * 1024);
 		await replaceCatalog(env.DB, JSON.parse(new TextDecoder().decode(bytes)));
 		return true;
-	} catch {
+	} catch (error) {
+		// Validation errors can repeat what Printify sent, so only their name is logged.
+		const why = error instanceof z.ZodError ? error.name : String(error).slice(0, 200);
+		console.error(`Catalog: kept the last good one. ${why}`);
 		return false;
 	}
 }
