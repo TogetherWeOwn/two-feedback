@@ -5,6 +5,13 @@ import { normalizeCatalog } from "../src/catalog.ts";
 // Real IDs and image URLs; titles/brands are slug-derived, not authenticated API data.
 const recorded = [
 	{
+		id: 602,
+		title: "Baby Contrast Trim Jersey Bib",
+		brand: "Rabbit Skins",
+		images: ["https://images.printify.com/api/catalog/66d6f0b01c68fda51206f7b9?s=520"],
+		expected: ["baby-bib", "Baby bib", "Baby & kids"],
+	},
+	{
 		id: 625,
 		title: "Twist Knot Headband Set",
 		brand: "Generic Brand",

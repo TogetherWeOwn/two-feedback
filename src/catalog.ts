@@ -21,6 +21,7 @@ export type Product = {
 const RULES: [string, string, string, RegExp][] = [
 	["watch-band", "Watch band", "Tech", /\bwatch[ -]?bands?\b/i],
 	["plush-toy", "Plush toy", "Toys", /\b(plush toys?|stuffed animals?|teddy bears?)\b/i],
+	["bib", "Bib", "Clothing", /\bbibs?\b/i],
 	["robe", "Robe", "Clothing", /\brobes?\b/i],
 	["pajamas", "Pajamas", "Clothing", /\bpajamas?\b/i],
 	["bodysuit", "Baby bodysuit", "Baby & kids", /\b(bodysuit|onesie)s?\b|\binfant.*one[ -]piece\b/i],
@@ -72,7 +73,6 @@ const RULES: [string, string, string, RegExp][] = [
 	["mouse-pad", "Mouse pad", "Tech", /\b(mouse\s?pad|desk mat|gaming pad)s?\b/i],
 	["apron", "Apron", "Clothing", /\baprons?\b/i],
 	["jersey", "Jersey", "Clothing", /\bjerseys?\b/i],
-	["bib", "Bib", "Clothing", /\bbibs?\b/i],
 	["scarf", "Scarf", "Hats & accessories", /\b(scarf|scarves)\b/i],
 	["bandana", "Bandana", "Hats & accessories", /\bbandanas?\b/i],
 	["pouch", "Pouch", "Bags", /\b(pouch|cosmetic bag|makeup bag)\b/i],
