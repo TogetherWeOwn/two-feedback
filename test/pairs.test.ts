@@ -137,14 +137,17 @@ describe("which one would you buy", () => {
 		const all = { ...ordinary, [VERSIONS]: first, [SHIRTS]: first };
 		expect((await sam.items()).mine).toEqual(all);
 
-		// Only the first version loses its photo.
-		const [v1, v2] = photos("Fish", 2).versions;
-		if (!v1 || !v2) throw new Error("The fish has two versions");
-		const mixed = { ...item("Fish"), versions: [{ ...v1, productPhoto: false }, v2] };
-		await world.publish("fish", mixed);
-		expect(await marks()).toEqual([true, false]);
-		expect(await both()).toEqual([409, 200]);
-		expect((await sam.items()).mine).toEqual({ ...ordinary, [SHIRTS]: first });
+		// Only one version loses its photo. The lamp is next to the second one.
+		for (const [unmarked, status, left] of [
+			["v1", 200, { [SHIRTS]: first }],
+			["v2", 409, {}],
+		] as const) {
+			const work = photos("Fish", 2);
+			const versions = work.versions.map((one) => ({ ...one, productPhoto: one.id !== unmarked }));
+			await world.publish("fish", { ...work, versions });
+			expect(await both()).toEqual([409, status]);
+			expect((await sam.items()).mine).toEqual({ ...ordinary, ...left });
+		}
 
 		await world.publish("fish", photos("Fish", 2));
 		expect((await sam.items()).mine).toEqual(all);
