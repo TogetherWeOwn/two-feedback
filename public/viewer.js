@@ -256,7 +256,7 @@ function openPage({ src, alt }) {
 		return made;
 	};
 	const stage = make("div", { className: "viewer-stage" }, frame());
-	const dialog = openWindow(
+	openWindow(
 		alt,
 		[
 			make("p", { textContent: alt }),
@@ -266,8 +266,9 @@ function openPage({ src, alt }) {
 				quiet("Start over", () => stage.replaceChildren(frame())),
 				document.fullscreenEnabled &&
 					quiet("Full screen", () => {
-						if (document.fullscreenElement) document.exitFullscreen();
-						else dialog.requestFullscreen().catch(console.error);
+						// A dialog can't fill the screen itself, but what is in it can.
+						stage.requestFullscreen().catch(console.error);
+						stage.firstElementChild.focus();
 					}),
 			),
 		],
