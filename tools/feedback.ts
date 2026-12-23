@@ -9,6 +9,7 @@ const HELP = `Usage: node tools/feedback.ts <command>
 
   check <folder>...             See whether items are ready to publish
   publish <folder>...           Publish items. New ones are private
+  label-products <merch/item> <json-file>  Label existing versions without republishing
   batches                       List approved feedback that is not done
   batch <id>                    Read one batch
   start <id>                    Say that work on a batch started
@@ -223,6 +224,14 @@ if (command === "check" && first) {
 	});
 } else if (command === "publish" && first) {
 	await forEachFolder(rest, 4, async (folder) => console.log(await publish(folder)));
+} else if (command === "label-products" && first && rest[1]) {
+	const path = first.split("/");
+	if (path.length !== 2 || path[0] !== "merch" || !Slug.safeParse(path[1]).success)
+		throw new Error("Use merch/item");
+	const labels = z
+		.record(Slug, z.string().trim().min(1).max(40))
+		.parse(JSON.parse(await readFile(rest[1], "utf8")));
+	show(await call(`/items/${first}/products`, { method: "PATCH", body: JSON.stringify(labels) }));
 } else if (command === "batches") {
 	show(await call("/batches"));
 } else if (command === "batch" && first) {

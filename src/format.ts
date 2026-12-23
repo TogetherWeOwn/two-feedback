@@ -67,6 +67,7 @@ const Options = z
 
 export const Version = z.strictObject({
 	id: Slug,
+	productKind: z.string().trim().min(1).max(40).optional(),
 	made: z.iso.date(),
 	about: z.string().max(600).default(""),
 	details: z.string().max(240).default(""),
@@ -96,8 +97,14 @@ export const Item = z
 		"A version with productPhoto starts with a picture, the product photo",
 	)
 	.refine(
-		(item) => item.versions.every((v, at) => at > 0 === Boolean(v.changed && v.why)),
-		"Every version after the first says what changed and why, and the first doesn't",
+		(item) =>
+			item.versions.every((v, at) => {
+				const previous = item.versions
+					.slice(0, at)
+					.some((old) => (old.productKind ?? item.kind) === (v.productKind ?? item.kind));
+				return previous ? Boolean(v.changed && v.why) : at > 0 || !(v.changed || v.why);
+			}),
+		"Every revision of a product says what changed and why, and the first version doesn't",
 	);
 
 export const ItemType = z.strictObject({

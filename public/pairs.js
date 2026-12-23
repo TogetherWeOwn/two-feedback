@@ -21,14 +21,24 @@ function makePair(a, b) {
 export function pairsIn(items) {
 	const eachPair = (all) => {
 		const photos = all.filter(({ version }) => version.productPhoto);
-		return photos.flatMap((a, at) => photos.slice(at + 1).map((b) => makePair(a, b)));
+		return photos.flatMap((a, at) =>
+			photos
+				.slice(at + 1)
+				.filter(
+					(b) => (a.version.productKind ?? a.item.kind) === (b.version.productKind ?? b.item.kind),
+				)
+				.map((b) => makePair(a, b)),
+		);
 	};
-	const kinds = Map.groupBy(items, ({ kind }) => kind);
 	return [
 		items.flatMap((item) => eachPair(item.versions.map((version) => ({ item, version })))),
-		[...kinds.values()].flatMap((same) =>
-			eachPair(same.map((item) => ({ item, version: item.versions[0] }))),
-		),
+		eachPair(
+			items.flatMap((item) =>
+				item.versions
+					.filter((v) => v.isCurrent ?? v === item.versions[0])
+					.map((version) => ({ item, version })),
+			),
+		).filter((pair) => pair.sides[0].item !== pair.sides[1].item),
 	];
 }
 
@@ -42,9 +52,16 @@ export function pickPair(groups, isOpen) {
 }
 
 function canAnswer(ref, items, hasPairs) {
+	if (ref.endsWith("/@interest"))
+		return hasPairs && items.some((item) => item.id === ref.split("/")[0]);
 	const sides = ref.split("+").map((one) => {
 		const item = items.find(({ versions }) => versions.some((version) => version.ref === one));
-		return item && { ...item.versions.find((version) => version.ref === one), kind: item.kind };
+		return (
+			item && {
+				...item.versions.find((version) => version.ref === one),
+				kind: item.versions.find((version) => version.ref === one).productKind ?? item.kind,
+			}
+		);
 	});
 	if (sides.includes(undefined)) return false;
 	if (sides.length === 1) return true;

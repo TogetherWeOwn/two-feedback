@@ -10,7 +10,7 @@ const DELIVER_AGAIN_AFTER = 2 * 60 * MINUTE;
 const MAILS_PER_RUN = 40;
 
 /** SQL for approved feedback `f` on items `i` that isn't in a batch yet. */
-export const READY = `feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
+export const READY = `feedback f LEFT JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = COALESCE(f.interest_item_id, v.item_id)
 	WHERE f.status = 'approved' AND f.batch_id IS NULL`;
 
 /**

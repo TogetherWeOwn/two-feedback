@@ -59,7 +59,7 @@ An item is one creative work: a shirt, a character, a logo, a film. It is a fold
 | `versions[].productPhoto`   | Optional. `true` says that the first file in `media` is a real Printify product photo, so it has to be a picture. Leave it out for a drawing or a mockup we made. For merch, the site asks which of two versions people would buy only when both have it. |
 | `versions[].picks`          | Optional. Names a person can mark, such as the stickers in one pack. `picksLabel` says what marking means.                                                                                                                                                |
 | `versions[].options`        | Optional. Two to five answers, instead of the ones the type uses.                                                                                                                                                                                         |
-| `versions[].changed`, `why` | Required from the second version on. What a person can see is different, and the reason.                                                                                                                                                                  |
+| `versions[].changed`, `why` | Required for revisions within the same product. What a person can see is different, and the reason.                                                                                                                                                       |
 
 `source`, `rebuild` and `bell` stay with us. `publish` doesn't upload them. An item that the site already has can leave them out.
 
@@ -129,3 +129,23 @@ The site's viewer opens it. People can turn it, zoom in, change the light and se
 - Trademark or legal notes. Put those in `ownerNote`.
 - What Rick thought of it, and our own favorites. They steer the answer.
 - Anyone's real name, address or contact details.
+
+## One merch design on several products
+
+A merch item is a design that can appear on multiple products. Each version may specify `productKind` (up to 40 characters); otherwise it uses the item's `kind`. The newest visible version **of each product** is current. Held versions do not replace what guests can see. Revisions and comparisons stay within the same product kind, and comparisons still require real product photos on both sides. Use the same spelling for the same product.
+
+For example, one design can have these versions (media and other required fields omitted here):
+
+```json
+[
+	{ "id": "v1", "productKind": "Beanie" },
+	{ "id": "v2", "productKind": "Headband" },
+	{ "id": "v3", "productKind": "Beanie", "changed": "Larger drawing", "why": "Easier to see" }
+]
+```
+
+Before v3 is shown, v1 and v2 are both current. Afterward v3 and v2 are current; v1 is the beanie's first revision. A first version of a different product needs no revision explanation. Existing explanations may remain unchanged when labeling older published versions.
+
+To label already published v1/v2 safely, prepare a JSON file such as `{"v1":"Beanie","v2":"Headband"}` and run `node tools/feedback.ts label-products merch/design labels.json`. This metadata-only operation changes neither version IDs nor content, answers, visibility or held state. Retain the same labels in future source manifests. Do not republish media merely to label products. No actual item is changed by this repository update.
+
+See [product interest](product-interest.md) for catalog setup, guest choices and approved outputs.

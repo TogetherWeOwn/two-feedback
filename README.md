@@ -25,3 +25,7 @@ Run `pnpm install` and `pnpm check`. A merge to `main` updates the database and 
 The 3D viewer is in `model/`. `wrangler dev` and `wrangler deploy` bundle it with three.js into `public/model.js`, which isn't in the repository.
 
 `TURNSTILE_SECRET` and `POPPY_WEBHOOK` are Worker secrets. The other settings are in `wrangler.jsonc`.
+
+Merch designs can stay current on several products at once, using optional version `productKind` labels. Guests can also choose which products they want a design on, independently of their version answers. Approved results and batches include product-type counts and matching catalog blueprint IDs. See [product interest and catalog setup](docs/product-interest.md).
+
+The store is live: product-interest outputs are for Poppy’s unpublished local drafts only. Before merge, Poppy handles the catalog-only Worker secret setup through the separately authorized secret management process. This repository work does not retrieve tokens, change secrets or write to Printify.

@@ -48,7 +48,8 @@ export type Details = z.infer<typeof Details>;
 
 export const Submission = z.strictObject({
 	/** By version, like "fish/v1", or by pair, like "fish/v1+fish/v2" with the lower id first. */
-	answers: z.record(z.string(), Answer),
+	answers: z.record(z.string(), Answer).default({}),
+	interests: z.record(z.string(), z.array(z.string().max(80)).max(100)).default({}),
 	/** Asked once. After that we know who is answering. */
 	details: Details.optional(),
 });
@@ -56,7 +57,11 @@ export const Submission = z.strictObject({
 /** Who an answer is from. Without a confirmed address, it belongs to the device that sent it. */
 export type Sender = { person: Person; session: string; isConfirmed: boolean };
 
-type Matched = Answer & { version: number; opponent: number | null };
+export type Matched = Answer & {
+	version: number | null;
+	opponent: number | null;
+	item: number | null;
+};
 
 /** Finds the version or the pair each answer is about. Returns null when one of them doesn't fit. */
 export function matchAnswers(items: Item[], given: Record<string, Answer>) {
@@ -72,7 +77,7 @@ export function matchAnswers(items: Item[], given: Record<string, Answer>) {
 		if (second) {
 			const canPair =
 				hasPairs(first.item.type) &&
-				first.item.kind === second.item.kind &&
+				first.version.productKind === second.version.productKind &&
 				first.version.isProductPhoto &&
 				second.version.isProductPhoto &&
 				first.version.id < second.version.id;
@@ -87,6 +92,7 @@ export function matchAnswers(items: Item[], given: Record<string, Answer>) {
 			// In one order, so tapping the same reasons again changes nothing.
 			reasons: value === null ? [] : REASONS.filter((reason) => reasons.includes(reason)),
 			version: first.version.id,
+			item: null,
 			opponent: second?.version.id ?? null,
 		});
 	}
@@ -133,20 +139,21 @@ export async function saveAnswers(
 		db
 			.prepare(
 				`DELETE FROM feedback WHERE ${mine} = ?1 AND is_confirmed = ?2
-				AND EXISTS (SELECT 1 FROM json_each(?3) j WHERE j.value ->> 'version' = version_id
+				AND EXISTS (SELECT 1 FROM json_each(?3) j WHERE j.value ->> 'version' IS version_id AND j.value ->> 'item' IS interest_item_id
 					AND j.value ->> 'opponent' IS opponent_id)`,
 			)
 			.bind(owner, Number(isConfirmed), JSON.stringify(taken)),
 		db
 			.prepare(
-				`INSERT INTO feedback (version_id, opponent_id, value, picks, note, reasons, person_id,
+				`INSERT INTO feedback (version_id, opponent_id, interest_item_id, value, picks, note, reasons, person_id,
 					session, is_confirmed, status, approved_at, created_at, updated_at)
-				SELECT value ->> 'version', value ->> 'opponent', value ->> 'value', value -> 'picks',
+				SELECT value ->> 'version', value ->> 'opponent', value ->> 'item', value ->> 'value', value -> 'picks',
 					value ->> 'note', value -> 'reasons', ?2, ?3, ?4, ?5, ?6, ?7, ?7
 				FROM json_each(?1) WHERE true
 				ON CONFLICT (version_id, ${mine}) ${sameState} AND opponent_id IS NULL ${change}
 				ON CONFLICT (version_id, opponent_id, ${mine}) ${sameState} AND opponent_id IS NOT NULL
-					${change}`,
+					${change}
+				ON CONFLICT (interest_item_id, ${mine}) ${sameState} AND interest_item_id IS NOT NULL ${change}`,
 			)
 			.bind(
 				JSON.stringify(kept),
@@ -181,7 +188,8 @@ export async function confirmFeedback(
 			.prepare(
 				`DELETE FROM feedback WHERE person_id = ?1 AND is_confirmed = 1 AND EXISTS (
 					SELECT 1 FROM feedback f WHERE f.person_id = ?1 AND f.session = ?2 AND f.is_confirmed = 0
-					AND f.version_id = feedback.version_id AND f.opponent_id IS feedback.opponent_id)`,
+					AND f.version_id IS feedback.version_id AND f.opponent_id IS feedback.opponent_id
+					AND f.interest_item_id IS feedback.interest_item_id)`,
 			)
 			.bind(link.person_id, link.session),
 		db
@@ -210,14 +218,14 @@ export async function answersOf(db: D1Database, viewer: Viewer, type: string) {
 	const { results } = await db
 		.prepare(
 			`WITH open AS (
-				SELECT v.id, i.slug || '/' || v.key AS ref, v.is_product_photo
+				SELECT v.id, i.slug || '/' || v.key AS ref, v.is_product_photo, COALESCE(v.product_kind,i.kind) AS product_kind
 				FROM versions v JOIN items i ON i.id = v.item_id
 				WHERE i.type = ?3 AND v.is_held <= ?5
 				AND i.visibility IN (SELECT value FROM json_each(?4))
 			)
 			SELECT v.ref || COALESCE('+' || o.ref, '') AS ref, f.value, f.picks, f.note, f.reasons
 			FROM feedback f JOIN open v ON v.id = f.version_id LEFT JOIN open o ON o.id = f.opponent_id
-			WHERE ${MINE} AND (f.opponent_id IS NULL OR (v.is_product_photo = 1 AND o.is_product_photo = 1))
+			WHERE ${MINE} AND (f.opponent_id IS NULL OR (v.is_product_photo = 1 AND o.is_product_photo = 1 AND v.product_kind = o.product_kind))
 			ORDER BY f.updated_at`,
 		)
 		.bind(...isMine(viewer), type, mayOpen(viewer), viewer.person?.is_owner ?? 0)
@@ -234,12 +242,16 @@ export async function answersOf(db: D1Database, viewer: Viewer, type: string) {
 export async function countAnswered(db: D1Database, viewer: Viewer, allowed: string) {
 	const { results } = await db
 		.prepare(
-			`SELECT i.type, COUNT(DISTINCT i.id) AS items,
-				COUNT(DISTINCT CASE WHEN f.id IS NOT NULL THEN i.id END) AS answered
-			FROM items i JOIN versions v ON v.item_id = i.id
-				AND v.number = (SELECT MAX(number) FROM versions WHERE item_id = i.id AND is_held <= ?4)
-			LEFT JOIN feedback f ON f.version_id = v.id AND f.opponent_id IS NULL AND ${MINE}
-			WHERE i.visibility IN (SELECT value FROM json_each(?3)) GROUP BY i.type`,
+			`WITH current AS (
+ SELECT v.id, v.item_id FROM versions v JOIN items i ON i.id = v.item_id
+ WHERE v.is_held <= ?4 AND NOT EXISTS (SELECT 1 FROM versions newer
+ WHERE newer.item_id = v.item_id AND newer.is_held <= ?4 AND newer.number > v.number
+ AND (i.type <> 'merch' OR COALESCE(newer.product_kind, i.kind) = COALESCE(v.product_kind, i.kind)))
+ ) SELECT i.type, COUNT(*) AS items, SUM(CASE WHEN NOT EXISTS (
+ SELECT 1 FROM current v WHERE v.item_id = i.id AND NOT EXISTS (
+ SELECT 1 FROM feedback f WHERE f.version_id = v.id AND f.opponent_id IS NULL AND ${MINE}
+ )) THEN 1 ELSE 0 END) AS answered FROM items i
+ WHERE i.visibility IN (SELECT value FROM json_each(?3)) AND EXISTS (SELECT 1 FROM current WHERE item_id = i.id) GROUP BY i.type`,
 		)
 		.bind(...isMine(viewer), allowed, viewer.person?.is_owner ?? 0)
 		.all<{ type: string; items: number; answered: number }>();
@@ -248,7 +260,9 @@ export async function countAnswered(db: D1Database, viewer: Viewer, allowed: str
 
 export type Vote = {
 	id: number;
-	version_id: number;
+	updated_at: number;
+	version_id: number | null;
+	interest_item_id: number | null;
 	/** Only a pair has one. Its value then says which of the two won. */
 	opponent_id: number | null;
 	value: string | null;
@@ -270,14 +284,14 @@ export async function votesOn(db: D1Database, type: string, statuses: ("approved
 	const { results } = await db
 		.prepare(
 			`SELECT * FROM (
-				SELECT f.id, f.version_id, f.opponent_id, f.value, f.picks, f.note, f.reasons, f.person_id,
+				SELECT f.id, f.updated_at, f.version_id, f.interest_item_id, f.opponent_id, f.value, f.picks, f.note, f.reasons, f.person_id,
 					f.is_confirmed, f.owner_note,
 					p.name, COALESCE(p.is_owner, 0) * f.is_confirmed AS is_owner,
 					ROW_NUMBER() OVER (
-						PARTITION BY f.version_id, f.opponent_id, COALESCE(f.person_id, -f.id)
+						PARTITION BY f.version_id, f.interest_item_id, f.opponent_id, COALESCE(f.person_id, -f.id)
 						ORDER BY f.is_confirmed DESC, f.updated_at DESC
 					) AS nth
-				FROM feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
+				FROM feedback f LEFT JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = COALESCE(f.interest_item_id, v.item_id)
 				LEFT JOIN people p ON p.id = f.person_id
 				WHERE i.type = ?1 AND f.status IN (SELECT value FROM json_each(?2))
 			) WHERE nth = 1 ORDER BY is_owner DESC, id`,

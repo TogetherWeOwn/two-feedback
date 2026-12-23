@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
+import { catalogImage, catalogOf, publicCatalog } from "./catalog.ts";
 import {
 	answersOf,
 	confirmFeedback,
@@ -18,8 +19,10 @@ import {
 	senderOf,
 } from "./feedback.ts";
 import { sendMedia } from "./files.ts";
+import { interestsOf, matchInterests } from "./interest.ts";
 import {
 	coverOf,
+	currentVersions,
 	type Item,
 	itemsOf,
 	mayOpen,
@@ -300,7 +303,7 @@ site.get("/you", async (c) => {
 		typesOf(c.env.DB, viewer),
 		c.env.DB.prepare(
 			`SELECT t.slug, t.title, COUNT(*) AS answers, MIN(f.is_confirmed) AS is_confirmed
-			FROM feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
+			FROM feedback f LEFT JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = COALESCE(f.interest_item_id, v.item_id)
 			JOIN types t ON t.slug = i.type WHERE ${MINE} GROUP BY t.slug ORDER BY t.position`,
 		)
 			.bind(...isMine(viewer))
@@ -562,6 +565,8 @@ const versionJson = (item: Item, version: Version) => ({
 	id: version.id,
 	ref: version.ref,
 	name: versionName(item, version),
+	productKind: version.productKind,
+	isCurrent: currentVersions(item).includes(version),
 	made: day(version.made),
 	about: version.about,
 	details: version.details,
@@ -605,6 +610,8 @@ site.get("/api/items/:type", async (c) => {
 			versions: versionsOf(item).map((version) => versionJson(item, version)),
 		})),
 		mine,
+		interests: await interestsOf(DB, viewer, type),
+		catalog: type === "merch" ? publicCatalog(await catalogOf(DB)) : [],
 		reasons: REASONS,
 		hasPairs: hasPairs(type),
 		isReady: sender !== null && isReady(sender),
@@ -680,9 +687,16 @@ site.post("/api/feedback/:type", async (c) => {
 	if (items.length === 0) return c.json({ error: "This page is private." }, 404);
 	const given = Submission.safeParse(await c.req.json().catch(() => null));
 	if (!given.success) return c.json({ error: "Check your name and email address." }, 400);
-	const { answers: asked, details } = given.data;
+	const { answers: asked, interests, details } = given.data;
 	const answers = matchAnswers(items, asked);
-	if (!answers) return c.json({ error: "This page has changed. Reload it to go on." }, 409);
+	const interest = matchInterests(
+		items,
+		interests,
+		await catalogOf(DB),
+		await interestsOf(DB, viewer, type),
+	);
+	if (!answers || !interest)
+		return c.json({ error: "This page has changed. Reload it to go on." }, 409);
 
 	const known = await senderOf(DB, viewer);
 	if (!details && !(known && isReady(known))) {
@@ -694,12 +708,14 @@ site.post("/api/feedback/:type", async (c) => {
 	if (sender.person.is_blocked) {
 		return c.json({ error: "We can't take feedback from you." }, 403);
 	}
-	await saveAnswers(DB, sender, answers);
+	await saveAnswers(DB, sender, [...answers, ...interest]);
 	const wantsUpdates = Boolean(details?.updates) && sender.person.email_confirmed_at === null;
 	const asks = details && (!sender.isConfirmed || wantsUpdates);
 	const emailed = asks ? await askToConfirm(c, type, sender, wantsUpdates) : false;
 	return c.json({ emailed });
 });
+
+site.get("/catalog-images/:key", (c) => catalogImage(c.env, c.req.param("key")));
 
 site.get("/media/:version/:name", async (c) => sendMedia(c, await viewerOf(c)));
 
