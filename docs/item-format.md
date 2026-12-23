@@ -1,6 +1,6 @@
 # Item format
 
-An item is one creative work: a shirt, a character, a logo, a film. It is a folder with `item.json` and its pictures and films, at `<type>/<id>/`. The site draws everything, so an item has no page of its own.
+An item is one creative work: a shirt, a character, a logo, a film. It is a folder with `item.json` and its files, at `<type>/<id>/`. The site draws everything, so an item has no page of its own.
 
 `node tools/feedback.ts check <folder>...` checks folders. `publish <folder>...` uploads them. A new item is private until Rick opens it.
 
@@ -50,7 +50,7 @@ An item is one creative work: a shirt, a character, a logo, a film. It is a fold
 | `versions[].made`           | The date it was made.                                                                                                                                                                                                                       |
 | `versions[].about`          | One to three sentences for a guest.                                                                                                                                                                                                         |
 | `versions[].details`        | Optional. Size, color, price.                                                                                                                                                                                                               |
-| `versions[].media`          | One to 24 files, best first. The first one is the picture on the list. `alt` says what it shows. A film or a small page needs a `poster`, a picture. A picture can have a `full`, the same picture with more detail for people who zoom in. |
+| `versions[].media`          | One to 24 files, best first. The first one is the picture on the list. `alt` says what it shows. Films, pages and models need a `poster`, a picture. A picture can have a `full`, the same picture with more detail for people who zoom in. |
 | `versions[].picks`          | Optional. Names a person can mark, such as the stickers in one pack. `picksLabel` says what marking means.                                                                                                                                  |
 | `versions[].options`        | Optional. Two to five answers, instead of the ones the type uses.                                                                                                                                                                           |
 | `versions[].changed`, `why` | Required from the second version on. What a person can see is different, and the reason.                                                                                                                                                    |
@@ -79,10 +79,37 @@ It sits in the folder above the items and describes the page they share.
 - Pictures are WebP, at most 1600 pixels on the long side. `full` is WebP too, at the size of the original, up to 8000 pixels.
 - Films are MP4 with H.264, at most 1080p.
 - A small page is one HTML file with everything inside it. It opens on the whole screen. It can run scripts and WebAssembly, but it has no network, no cookies and no storage, and its links go nowhere.
-- Everything people judge can be opened: a design for a website has the page, a game has a version to play, an animation has the film. Pictures alone are for things that don't move.
+- A 3D model is one `.glb` file. [3D models](#3d-models) says what goes in it.
+- Everything people judge can be opened: a design for a website has the page, a game has a version to play, an animation has the film, a character has the 3D model. Pictures alone are for things that don't move.
 - A file is at most 40 MB.
 - The first picture still reads at 300 pixels wide.
 - Nothing loads from another site.
+
+## 3D models
+
+```json
+{
+	"src": "v1/model.glb",
+	"alt": "The guard in 3D. Turn, zoom, and try the poses",
+	"poster": "v1/01.webp"
+}
+```
+
+The site's viewer opens it. People can turn it, zoom in, change the light and see only its shape. It has more buttons for what it finds in the file:
+
+| In the file                                                     | In the viewer                                                                                                              |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Animation clips                                                 | A button for each pose or movement, with the clip's name. The first one shows at the start. A pose is a clip with one key. |
+| `KHR_materials_variants`                                        | A button for each look, with the variant's name.                                                                           |
+| A node with `"extras": { "part": "House wall" }`                | A button that shows only this part. Nodes with the same name are one part.                                                 |
+| `"extras": { "view": { "around": 35, "up": 10 } }` on the scene | The first view. `around` is degrees from the front toward the model's own left, and `up` is degrees above the horizon.     |
+| `"light": "night"` next to `view`                               | The light at the start: `studio`, `daylight` or `night`.                                                                   |
+
+- It is glTF 2.0 in meters. Y is up, the front faces +Z, and the lowest point is at 0. The viewer shows the model's height, so its size has to be right.
+- Pictures are inside the file, as WebP, PNG, JPEG or AVIF. On a phone they are shown at 2048 pixels at most.
+- Draco, meshopt and KTX2 don't work, because they need code the site doesn't allow.
+- The viewer has its own lights and camera, and leaves out the ones in the file.
+- Names in the file are for guests too.
 
 ## What a guest must not see
 

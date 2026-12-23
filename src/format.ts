@@ -12,17 +12,19 @@ export const CONTENT_TYPES: Record<string, string> = {
 	webm: "video/webm",
 	mp3: "audio/mpeg",
 	m4a: "audio/mp4",
+	glb: "model/gltf-binary",
 };
 
 const ending = (path: string) => path.slice(path.lastIndexOf(".") + 1);
 
 export const contentType = (path: string) => CONTENT_TYPES[ending(path)];
 
-/** How a page shows a file: a picture, a film, a sound, or a small page people can play with. */
+/** How a page shows a file: a picture, a film, a sound, a 3D model, or a small page to play with. */
 export function kindOf(path: string) {
 	const type = contentType(path) ?? "";
 	if (type.startsWith("video/")) return "film";
 	if (type.startsWith("audio/")) return "sound";
+	if (type.startsWith("model/")) return "model";
 	return type.startsWith("text/html") ? "page" : "picture";
 }
 
