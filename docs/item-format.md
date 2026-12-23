@@ -113,6 +113,7 @@ The site's viewer opens it. People can turn it, zoom in, change the light and se
 | `"light": "night"` next to `view`                               | The light at the start: `studio`, `daylight` or `night`.                                                                   |
 
 - It is glTF 2.0 in meters. Y is up, the front faces +Z, and the lowest point is at 0. The viewer shows the model's height, so its size has to be right.
+- A part needs one pose or movement that shows it well the whole time. Without one it gets no button.
 - Pictures are inside the file, as WebP, PNG, JPEG or AVIF. On a phone they are shown at 2048 pixels at most.
 - Draco, meshopt and KTX2 don't work, because they need code the site doesn't allow.
 - The viewer has its own lights and camera, and leaves out the ones in the file.

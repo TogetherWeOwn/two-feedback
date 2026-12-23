@@ -22,10 +22,18 @@ const LIGHT_FROM = -30;
 /** Once around in 24 seconds. */
 const TURN = (2 * Math.PI) / 24_000;
 
-/** The box around these meshes as they are now. In a very large model it skips some points. */
+/** A pose hides a part by shrinking it to almost nothing. A mirrored part has a size below zero. */
+function isHidden(node) {
+	if (node === null) return false;
+	const { x, y, z } = node.scale;
+	return Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) < 2e-4 || isHidden(node.parent);
+}
+
+/** The box around what these meshes show now. In a very large model it skips some points. */
 function measure(meshes, most) {
 	const box = new Box3();
 	const point = new Vector3();
+	meshes = meshes.filter((mesh) => !isHidden(mesh));
 	const all = meshes.reduce((sum, { geometry }) => sum + geometry.attributes.position.count, 0);
 	const step = Math.ceil(all / most);
 	for (const mesh of meshes) {
@@ -92,6 +100,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 		orbit.setBeside(compare.corners);
 
 		let shown = meshes;
+		let picked = {};
 		let isTurning = false;
 
 		const loop = makeLoop(renderer, view, {
@@ -132,7 +141,8 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 
 		/** Measures what is there to see. Everything else adapts to its size. */
 		function focus(most = 100_000) {
-			const box = poses.room(() => measure(shown, most));
+			const box = new Box3();
+			poses.visit(() => box.union(measure(shown, most)));
 			orbit.setBox(box);
 			light.fit(box);
 			compare.fit(box);
@@ -140,17 +150,66 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			beside.textContent = compare.isCoin() ? "Next to a coin" : "Next to a person";
 		}
 
-		const partNames = [...parts.keys()];
-		function showPart(at) {
+		const poseCount = Math.max(model.poses.length, 1);
+		/** How much of a box can be seen from its three sides together. */
+		const facesOf = ({ x, y, z }) => x * y + y * z + z * x;
+		/**
+		 * Which poses and movements show these meshes the whole time, and which one to look at them in.
+		 * One doesn't count when it hides them, folds them flat, or carries them so far that they are only
+		 * a dot.
+		 */
+		function whereToSee(some) {
+			const views = Array.from({ length: poseCount }, (_, pose) => {
+				const way = new Box3();
+				const sizes = [];
+				const look = () => {
+					const box = measure(some, 500);
+					way.union(box);
+					sizes.push(box.getSize(new Vector3()));
+				};
+				poses.visit(look, { pose, count: 24 });
+				const faces = sizes.map(facesOf);
+				const reach = way.getSize(new Vector3()).length();
+				const isNear = sizes.every((size) => size.length() > reach / 8);
+				return { least: Math.min(...faces), most: Math.max(...faces), isNear };
+			});
+			const best = Math.max(...views.map(({ most }) => most));
+			const shows = views.map(({ least, isNear }) => isNear && least > best / 16);
+			const still = shows.findIndex((isGood, at) => isGood && model.poses[at]?.isStill);
+			const any = shows.indexOf(true);
+			return { shows, home: [still, any].find((at) => at >= 0) };
+		}
+
+		let posed = 0;
+		function takePose(at) {
+			posed = at;
+			poses.choose(at);
+			pause.hidden = !poses.canMove();
+		}
+
+		const choosable = [{ name: "Everything", some: meshes }];
+		for (const [name, nodes] of parts) {
 			const inside = new Set();
-			for (const node of parts.get(partNames[at - 1]) ?? [])
-				node.traverse((one) => inside.add(one));
-			shown = at === 0 ? meshes : meshes.filter((mesh) => inside.has(mesh));
+			for (const node of nodes) node.traverse((one) => inside.add(one));
+			const some = meshes.filter((mesh) => inside.has(mesh));
+			const { shows, home } = whereToSee(some);
+			if (home !== undefined) choosable.push({ name, some, shows, home });
+		}
+		function showPart(at) {
+			picked = choosable[at];
+			shown = picked.some;
+			if (picked.shows && !picked.shows[posed]) {
+				takePose(picked.home);
+				pose.mark(picked.home);
+			}
 			surface.showOnly(shown);
 			focus();
 			orbit.showAll(at === 0 ? firstSides : {});
 		}
-		const part = choices(["Everything", ...partNames], showPart);
+		const part = choices(
+			choosable.map(({ name }) => name),
+			showPart,
+		);
 
 		function reset() {
 			if (shown !== meshes) {
@@ -164,11 +223,16 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 		const pose = choices(
 			model.poses.map(({ clip }) => clip.name),
 			redraw((at) => {
-				poses.choose(at);
-				// A crouch is lower than a stand, so the camera follows.
-				focus(20_000);
-				orbit.refit();
-				pause.hidden = !poses.canMove();
+				takePose(at);
+				if (!picked.shows || picked.shows[at]) {
+					// A crouch is lower than a stand, so the camera follows.
+					focus(20_000);
+					orbit.refit();
+				} else {
+					// The chosen part can't be seen for all of it.
+					part.mark(0);
+					showPart(0);
+				}
 				if (!pause.hidden) pause.scrollIntoView({ block: "nearest", inline: "nearest" });
 			}),
 		);
@@ -239,7 +303,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 						),
 					],
 				},
-				{ name: "Parts", controls: partNames.length > 0 ? part.buttons : [] },
+				{ name: "Parts", controls: choosable.length > 1 ? part.buttons : [] },
 				{
 					name: "Light",
 					controls: [
