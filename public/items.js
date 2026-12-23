@@ -164,7 +164,7 @@ function start(page) {
 
 	const addressOf = (item) => `/${type}/${item.id}`;
 
-	const PLAYS = { film: "Film", sound: "Sound", page: "Try it" };
+	const PLAYS = { film: "Film", sound: "Sound", page: "Try it", model: "3D" };
 
 	function makeCard(item) {
 		const [newest] = item.versions;
