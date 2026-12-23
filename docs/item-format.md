@@ -13,6 +13,8 @@ An item is one creative work: a shirt, a character, a logo, a film. It is a fold
 	"set": "Monsters and aliens",
 	"isOnSale": false,
 	"ownerNote": "Rick, December 22: the hook was hard to see.",
+	"source": "source/shirt.py",
+	"rebuild": "python3 source/shirt.py",
 	"versions": [
 		{
 			"id": "v1",
@@ -45,6 +47,9 @@ An item is one creative work: a shirt, a character, a logo, a film. It is a fold
 | `set`                       | Optional. A name for works that were made together.                                                                                                                                                                                         |
 | `isOnSale`                  | `true` only if people can buy it now.                                                                                                                                                                                                       |
 | `ownerNote`                 | Only Rick sees it, in the dashboard. What Rick said about it before, where it came from, a trademark question.                                                                                                                              |
+| `source`                    | Required for a new item. The file the work is made from, as a path from the item's folder. It can be outside that folder.                                                                                                                   |
+| `rebuild`                   | Required for a new item. The command that makes the files again from `source`. `check` doesn't run it.                                                                                                                                      |
+| `bell`                      | `true` only if the work is about a bell. Without it, a new item can't say "bell" or "bells" in `item.json`, `type.json`, its address, or the text of its files and `source`.                                                                |
 | `versions`                  | Oldest first. A new version is added at the end. People see it once Rick shows it.                                                                                                                                                          |
 | `versions[].id`             | `v1`, `v2` and so on. It never changes once the item is published.                                                                                                                                                                          |
 | `versions[].made`           | The date it was made.                                                                                                                                                                                                                       |
@@ -54,6 +59,8 @@ An item is one creative work: a shirt, a character, a logo, a film. It is a fold
 | `versions[].picks`          | Optional. Names a person can mark, such as the stickers in one pack. `picksLabel` says what marking means.                                                                                                                                  |
 | `versions[].options`        | Optional. Two to five answers, instead of the ones the type uses.                                                                                                                                                                           |
 | `versions[].changed`, `why` | Required from the second version on. What a person can see is different, and the reason.                                                                                                                                                    |
+
+`source`, `rebuild` and `bell` stay with us. `publish` doesn't upload them. An item that the site already has can leave them out.
 
 ## type.json
 
