@@ -32,7 +32,7 @@ describe("a type's page", () => {
 		const device = (await openShop()).openDevice();
 		expect((await device.go("/merch")).status).toBe(200);
 		expect(await (await device.go("/merch/fish")).text()).toContain("<title>Fish · TWO Feedback");
-		expect((await device.go("/merch/")).headers.get("location")).toBe("/merch");
+		expect((await device.go("/merch/")).status).toBe(200);
 	});
 
 	it("shows only what a guest may see, one item at a time", async () => {

@@ -715,8 +715,8 @@ const APP_POLICY = [
 ].join("; ");
 
 /** One page holds every item of a type. An item's own address opens the same page on that item. */
-site.get("/:type/:slug?", async (c) => {
-	const { type, slug } = c.req.param();
+async function showType(c: C) {
+	const { type = "", slug } = c.req.param();
 	const viewer = await viewerOf(c);
 	const types = await typesOf(c.env.DB, viewer);
 	const about = types.find((one) => one.slug === type);
@@ -742,9 +742,11 @@ site.get("/:type/:slug?", async (c) => {
 			<script type="module" src="/items.js" />
 		</Page>,
 	);
-});
+}
 
-site.get("/:type/", (c) => c.redirect(`/${c.req.param("type")}`, 301));
+site.get("/:type/:slug?", showType);
+// The first version of this site sent /merch to /merch/, and browsers remember that. Sending them back would loop.
+site.get("/:type/", showType);
 
 export const notFound = (c: C) =>
 	c.html(
