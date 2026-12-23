@@ -22,14 +22,18 @@ const LIGHT_FROM = -30;
 /** Once around in 24 seconds. */
 const TURN = (2 * Math.PI) / 24_000;
 
-/** The box around these meshes as they are now. In a very large model it skips some points. */
+/** A pose hides a part by shrinking it to almost nothing. A mirrored part has a size below zero. */
+function isHidden(node) {
+	if (node === null) return false;
+	const { x, y, z } = node.scale;
+	return Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) < 2e-4 || isHidden(node.parent);
+}
+
+/** The box around what these meshes show now. In a very large model it skips some points. */
 function measure(meshes, most) {
 	const box = new Box3();
 	const point = new Vector3();
-	// A pose hides a part by shrinking it to almost nothing. It has no size then, unless it's all there is.
-	const isGone = (node) => node !== null && (node.scale.x < 2e-4 || isGone(node.parent));
-	const visible = meshes.filter((mesh) => !isGone(mesh));
-	if (visible.length > 0) meshes = visible;
+	meshes = meshes.filter((mesh) => !isHidden(mesh));
 	const all = meshes.reduce((sum, { geometry }) => sum + geometry.attributes.position.count, 0);
 	const step = Math.ceil(all / most);
 	for (const mesh of meshes) {
@@ -144,17 +148,47 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			beside.textContent = compare.isCoin() ? "Next to a coin" : "Next to a person";
 		}
 
-		const partNames = [...parts.keys()];
-		function showPart(at) {
+		/** What each pose or movement shows. A model without them has one entry. */
+		const seen = Array.from({ length: Math.max(model.poses.length, 1) }, (_, at) => {
+			const visible = new Set();
+			poses.room(() => {
+				for (const mesh of meshes) if (!isHidden(mesh)) visible.add(mesh);
+				return new Box3();
+			}, at);
+			return visible;
+		});
+		const shows = (at, some) => some.some((mesh) => seen[at].has(mesh));
+		/** The poses to try for a part that the chosen one hides, the still ones first. */
+		const others = [...seen.keys()].sort(
+			(a, b) => Number(model.poses[b]?.isStill) - Number(model.poses[a]?.isStill),
+		);
+
+		let posed = 0;
+		function takePose(at) {
+			posed = at;
+			poses.choose(at);
+			pause.hidden = !poses.canMove();
+		}
+
+		const partMeshes = new Map([["Everything", meshes]]);
+		for (const [name, nodes] of parts) {
 			const inside = new Set();
-			for (const node of parts.get(partNames[at - 1]) ?? [])
-				node.traverse((one) => inside.add(one));
-			shown = at === 0 ? meshes : meshes.filter((mesh) => inside.has(mesh));
+			for (const node of nodes) node.traverse((one) => inside.add(one));
+			const some = meshes.filter((mesh) => inside.has(mesh));
+			if (others.some((at) => shows(at, some))) partMeshes.set(name, some);
+		}
+		const partNames = [...partMeshes.keys()];
+		function showPart(at) {
+			shown = partMeshes.get(partNames[at]);
+			if (!shows(posed, shown)) {
+				takePose(others.find((other) => shows(other, shown)));
+				pose.mark(posed);
+			}
 			surface.showOnly(shown);
 			focus();
 			orbit.showAll(at === 0 ? firstSides : {});
 		}
-		const part = choices(["Everything", ...partNames], showPart);
+		const part = choices(partNames, showPart);
 
 		function reset() {
 			if (shown !== meshes) {
@@ -168,11 +202,16 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 		const pose = choices(
 			model.poses.map(({ clip }) => clip.name),
 			redraw((at) => {
-				poses.choose(at);
-				// A crouch is lower than a stand, so the camera follows.
-				focus(20_000);
-				orbit.refit();
-				pause.hidden = !poses.canMove();
+				takePose(at);
+				if (shows(at, shown)) {
+					// A crouch is lower than a stand, so the camera follows.
+					focus(20_000);
+					orbit.refit();
+				} else {
+					// This pose hides the chosen part.
+					part.mark(0);
+					showPart(0);
+				}
 				if (!pause.hidden) pause.scrollIntoView({ block: "nearest", inline: "nearest" });
 			}),
 		);
@@ -243,7 +282,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 						),
 					],
 				},
-				{ name: "Parts", controls: partNames.length > 0 ? part.buttons : [] },
+				{ name: "Parts", controls: partNames.length > 1 ? part.buttons : [] },
 				{
 					name: "Light",
 					controls: [

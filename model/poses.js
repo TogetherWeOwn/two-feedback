@@ -9,7 +9,7 @@ export function makePoses(scene, poses) {
 	const actions = poses.map(({ clip }) => mixer.clipAction(clip).setEffectiveWeight(0).play());
 	let chosen = 0;
 	let isPaused = false;
-	const canMove = () => poses[chosen]?.isStill === false;
+	const canMove = (at = chosen) => poses[at]?.isStill === false;
 
 	/** Moves everything for one picture, and says whether something moved. */
 	function step(since) {
@@ -24,14 +24,14 @@ export function makePoses(scene, poses) {
 		return true;
 	}
 
-	/** Runs `look` at a few moments of the chosen pose or movement, and puts everything back. */
-	function room(look) {
+	/** Runs `look` at a few moments of a pose or movement, and puts everything back. */
+	function room(look, pose = chosen) {
 		const before = actions.map(({ weight, time }) => ({ weight, time }));
-		for (const [at, action] of actions.entries()) action.setEffectiveWeight(Number(at === chosen));
+		for (const [at, action] of actions.entries()) action.setEffectiveWeight(Number(at === pose));
 		const box = new Box3();
-		const moments = canMove() ? 8 : 1;
+		const moments = canMove(pose) ? 8 : 1;
 		for (let at = 0; at < moments; at++) {
-			const action = actions[chosen];
+			const action = actions[pose];
 			if (action) action.time = (at / moments) * action.getClip().duration;
 			mixer.update(0);
 			scene.updateMatrixWorld(true);
@@ -50,7 +50,7 @@ export function makePoses(scene, poses) {
 	return {
 		step,
 		room,
-		canMove,
+		canMove: () => canMove(),
 		choose(at) {
 			chosen = at;
 			actions[at].time = 0;
