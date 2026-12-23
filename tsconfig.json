@@ -14,5 +14,5 @@
 		"skipLibCheck": true,
 		"noEmit": true
 	},
-	"include": ["src", "test", "tools", "vitest.config.ts", "worker-configuration.d.ts"]
+	"include": ["src", "model", "test", "tools", "vitest.config.ts", "worker-configuration.d.ts"]
 }
