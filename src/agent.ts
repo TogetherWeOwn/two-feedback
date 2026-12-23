@@ -104,6 +104,7 @@ agent.put("/items/:type/:slug", async (c) => {
 						...file,
 						hash: files[file.src],
 						posterHash: file.poster && files[file.poster],
+						fullHash: file.full && files[file.full],
 					})),
 				),
 				version.options ? JSON.stringify(version.options) : null,

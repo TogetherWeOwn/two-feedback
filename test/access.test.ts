@@ -26,6 +26,43 @@ describe("the dashboard", () => {
 		expect(next.headers.get("location")).toMatch(new RegExp(`^${env.SITE_URL}/in/`));
 	});
 
+	it("takes Rick from an item to the same item on the site, and nowhere else", async () => {
+		const world = openWorld();
+		const landsOn = async (to: string) => {
+			const link = (await world.dash("/review", { to })).headers.get("location") ?? "";
+			return (await world.openDevice().open(link)).headers.get("location");
+		};
+		expect(await landsOn("/merch/fish")).toBe("/merch/fish");
+		expect(await landsOn("//elsewhere.example")).toBe("/");
+		expect(await landsOn("https://elsewhere.example")).toBe("/");
+	});
+
+	it("has every file of every version of an item, to play and to zoom into", async () => {
+		const world = openWorld();
+		const work = item("Fish", 2);
+		const [first, second] = work.versions;
+		if (first) first.media = [{ src: "v1/1.webp", alt: "A fish", full: "v1/1-full.webp" }];
+		if (second) {
+			second.media = [
+				{ src: "v2/film.mp4", alt: "A fish swims", poster: "v2/1.webp" },
+				{ src: "v2/game.html", alt: "Be the fish", poster: "v2/1.webp" },
+			];
+		}
+		await world.publish("fish", work);
+		const versions = await world.filesOn("/works/merch/fish");
+		expect(versions.map((files) => files.map(({ kind }) => kind))).toEqual([
+			["film", "page"],
+			["picture"],
+		]);
+		for (const { src, poster, full } of versions.flat()) {
+			for (const address of [src, poster, full].filter((path) => path !== null)) {
+				expect((await world.dash(address)).status, address).toBe(200);
+			}
+		}
+		const full = versions[1]?.[0]?.full ?? "";
+		expect(await (await world.dash(full)).text()).toBe("fish v1/1-full.webp");
+	});
+
 	it("ignores a form sent from another website", async () => {
 		const world = openWorld();
 		const response = await world.send(
@@ -107,6 +144,20 @@ describe("files", () => {
 		expect((await device.go(address)).status).toBe(404);
 		expect((await (await world.openAsRick()).go(address)).status).toBe(200);
 		expect((await world.dash(address)).status).toBe(200);
+	});
+
+	it("closes the full size of a picture together with the picture", async () => {
+		const world = openWorld();
+		const work = item("Fish");
+		const [version] = work.versions;
+		if (version) version.media = [{ src: "v1/1.webp", alt: "A fish", full: "v1/1-full.webp" }];
+		await world.publish("fish", work);
+		await world.show("public", ["fish"]);
+		const device = world.openDevice();
+		const full = (await device.items()).items[0]?.versions[0]?.media[0]?.full ?? "";
+		expect(await (await device.go(full)).text()).toBe("fish v1/1-full.webp");
+		await world.show("private", ["fish"]);
+		expect((await device.go(full)).status).toBe(404);
 	});
 
 	it("keeps a page people can play with away from our cookies and the network", async () => {

@@ -12,7 +12,7 @@ export type Visibility = keyof typeof WHO;
 export const isVisibility = (value: string): value is Visibility => Object.hasOwn(WHO, value);
 
 /** A file as we keep it: its hash finds it in storage, and its path only says what kind it is. */
-export type Stored = Media & { hash: string; posterHash?: string };
+export type Stored = Media & { hash: string; posterHash?: string; fullHash?: string };
 
 export type Version = {
 	id: number;
@@ -164,13 +164,14 @@ const ending = (path: string) => path.slice(path.lastIndexOf("."));
 export function mediaOf(version: Pick<Version, "id" | "media">) {
 	return version.media.map((file, at) => {
 		const base = `/media/${version.id}/${at}`;
-		const poster =
-			file.poster && `${base}-poster${ending(file.poster)}?${file.posterHash?.slice(0, 8)}`;
+		const beside = (part: string, path?: string, hash?: string) =>
+			path && hash ? `${base}-${part}${ending(path)}?${hash.slice(0, 8)}` : null;
 		return {
 			kind: kindOf(file.src),
 			alt: file.alt,
 			src: `${base}${ending(file.src)}?${file.hash.slice(0, 8)}`,
-			poster: poster ?? null,
+			poster: beside("poster", file.poster, file.posterHash),
+			full: beside("full", file.full, file.fullHash),
 		};
 	});
 }
@@ -195,10 +196,15 @@ export async function findMedia(
 		)
 		.bind(versionId, mayOpen(viewer), seesHeld(viewer))
 		.first<string>("media");
-	const [, at, isPoster] = name.match(/^(\d+)(-poster)?\.\w+$/) ?? [];
+	const [, at, part = "src"] = name.match(/^(\d+)(?:-(poster|full))?\.\w+$/) ?? [];
 	const file = (JSON.parse(media ?? "[]") as Stored[])[Number(at)];
-	const hash = isPoster ? file?.posterHash : file?.hash;
-	const type = contentType((isPoster ? file?.poster : file?.src) ?? "");
+	const [path, hash] =
+		{
+			src: [file?.src, file?.hash],
+			poster: [file?.poster, file?.posterHash],
+			full: [file?.full, file?.fullHash],
+		}[part] ?? [];
+	const type = contentType(path ?? "");
 	return hash && type ? { hash, type } : null;
 }
 

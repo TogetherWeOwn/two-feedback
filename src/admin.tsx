@@ -11,6 +11,7 @@ import {
 	type Item,
 	isVisibility,
 	itemsOf,
+	mediaOf,
 	OWNER,
 	type Stored,
 	typesOf,
@@ -107,6 +108,14 @@ const Admin = ({ title, children }: { title: string; children: Child }) => (
 	</Page>
 );
 
+/** Rick answers on the site, like everyone else. This goes there in one step. */
+const Answer = ({ to }: { to: string }) => (
+	<form method="post" action="/review">
+		<input type="hidden" name="to" value={to} />
+		<button type="submit">Give your feedback</button>
+	</form>
+);
+
 const Cover = ({ src }: { src: string | null }) =>
 	src ? <img src={src} alt="" loading="lazy" /> : <span class="blank" aria-hidden="true" />;
 
@@ -174,7 +183,9 @@ const Sender = ({ rows }: { rows: [Waiting, ...Waiting[]] }) => {
 							<input type="checkbox" name="keep" value={String(row.id)} checked />
 							<Cover src={coverFor(row)} />
 							<span class="stack">
-								<strong>{row.title}</strong>
+								<strong>
+									<a href={`/works/${row.type}/${row.slug}`}>{row.title}</a>
+								</strong>
 								{row.number < row.newest && (
 									<small>{row.number === 1 ? "First version" : `Version ${row.number}`}</small>
 								)}
@@ -466,6 +477,7 @@ admin.get("/works/:type", async (c) => {
 			<p>
 				<a href={url}>{url}</a>
 			</p>
+			<Answer to={`/${type}`} />
 			<form method="get" class="picker">
 				<Choose
 					name="kind"
@@ -583,7 +595,7 @@ const VersionResult = ({
 	const mine = votes.filter((vote) => vote.version_id === version.id);
 	return (
 		<div class="card result">
-			<Cover src={coverOf(version)} />
+			<div class="media" data-media={JSON.stringify(mediaOf(version))} />
 			<div class="stack">
 				<h3>{versionName(item, version) || "What people say"}</h3>
 				<small>
@@ -632,6 +644,10 @@ admin.get("/works/:type/:slug", async (c) => {
 			<p>
 				<a href={`/works/${type}`}>Back to the list</a> · <a href={url}>{url}</a>
 			</p>
+			<Answer to={`/${type}/${slug}`} />
+			{versionsOf(item).map((version) => (
+				<VersionResult item={item} version={version} votes={votes} />
+			))}
 			<form method="post" action={`/works/${type}/visibility`} class="card stack">
 				<input type="hidden" name="item" value={slug} />
 				<input type="hidden" name="back" value={`/${slug}`} />
@@ -667,9 +683,7 @@ admin.get("/works/:type/:slug", async (c) => {
 					<p>{item.ownerNote}</p>
 				</div>
 			)}
-			{versionsOf(item).map((version) => (
-				<VersionResult item={item} version={version} votes={votes} />
-			))}
+			<script type="module" src="/item.js" />
 		</Admin>,
 	);
 });
@@ -940,6 +954,7 @@ admin.post("/settings", async (c) => {
 
 admin.post("/review", async (c) => {
 	const { DB } = c.env;
+	const to = String((await c.req.formData()).get("to") ?? "");
 	const owner =
 		(await DB.prepare("SELECT id FROM people WHERE is_owner = 1").first<{
 			id: number;
@@ -951,7 +966,10 @@ admin.post("/review", async (c) => {
 			.bind(newToken(), Date.now())
 			.first<{ id: number }>());
 	if (!owner) throw new Error("The owner was not saved");
-	return c.redirect(await makeLink(c.env, "signin", owner.id, "/"), 303);
+	return c.redirect(
+		await makeLink(c.env, "signin", owner.id, /^(\/[a-z0-9-]+){1,2}$/.test(to) ? to : "/"),
+		303,
+	);
 });
 
 admin.notFound((c) =>

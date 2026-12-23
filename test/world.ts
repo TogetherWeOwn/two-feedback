@@ -170,7 +170,9 @@ export function openWorld() {
 	/** Publishes an item the way the tool does: say what it needs, add what is missing, try again. */
 	async function publish(slug: string, work: Item, type = "merch") {
 		const paths = work.versions.flatMap(({ media }) =>
-			media.flatMap(({ src, poster }) => (poster ? [src, poster] : [src])),
+			media.flatMap(({ src, poster, full }) =>
+				[src, poster, full].filter((path) => path !== undefined),
+			),
 		);
 		const texts = new Map(paths.map((path) => [path, `${slug} ${path}`]));
 		const files = Object.fromEntries(
@@ -197,6 +199,12 @@ export function openWorld() {
 		}
 		return put();
 	}
+
+	/** The files a dashboard page shows, version by version. */
+	const filesOn = async (path: string) =>
+		[...(await (await dash(path)).text()).matchAll(/data-media="([^"]*)"/g)].map(
+			([, json]) => JSON.parse((json ?? "").replaceAll("&quot;", '"')) as MediaJson[],
+		);
 
 	const show = async (visibility: string, slugs: string[], type = "merch") =>
 		dash(`/works/${type}/visibility`, { visibility, item: slugs });
@@ -244,6 +252,7 @@ export function openWorld() {
 		outside,
 		openDevice,
 		dash,
+		filesOn,
 		agent,
 		publish,
 		show,
@@ -256,6 +265,8 @@ export function openWorld() {
 	};
 }
 
+type MediaJson = { kind: string; src: string; poster: string | null; full: string | null };
+
 type Answers = Record<string, Answer>;
 
 type Page = {
@@ -265,7 +276,7 @@ type Page = {
 		title: string;
 		visibility?: string;
 		said?: string;
-		versions: { ref: string; name: string; changed: string | null; media: { src: string }[] }[];
+		versions: { ref: string; name: string; changed: string | null; media: MediaJson[] }[];
 	}[];
 	mine: Answers;
 	isReady: boolean;

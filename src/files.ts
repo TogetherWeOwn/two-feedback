@@ -7,13 +7,14 @@ const FILE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 /** A small page people can play with. It runs alone: no cookies, no network, nothing of ours. */
 const PLAY_POLICY = [
 	"default-src 'none'",
-	"script-src 'unsafe-inline'",
+	// A game's rules can be compiled code. It still can't reach anything outside its page.
+	"script-src 'unsafe-inline' 'wasm-unsafe-eval'",
 	"style-src 'unsafe-inline'",
 	"img-src data: blob:",
 	"media-src data: blob:",
 	"font-src data:",
 	"frame-ancestors 'self'",
-	"sandbox allow-scripts allow-downloads",
+	"sandbox allow-scripts allow-downloads allow-pointer-lock",
 ].join("; ");
 
 type Range = { offset?: number; length?: number; suffix?: number };
