@@ -212,7 +212,7 @@ describe("from approval to Poppy", () => {
 			await sam.answer({ "fish/v1": { ...love, note } });
 		};
 		await send("Bigger teeth");
-		for (const action of ["approve", "dismiss"]) {
+		for (const action of ["trust", "approve", "dismiss"]) {
 			const press = await world.readFeedback();
 			await send(`Smaller teeth, not ${action}`);
 			const page = await press(action, { note: "Do it" });
@@ -223,6 +223,7 @@ describe("from approval to Poppy", () => {
 			status: "waiting",
 			owner_note: "",
 		});
+		expect(await env.DB.prepare("SELECT MAX(is_trusted) AS n FROM people").first("n")).toBe(0);
 		await world.tick(120);
 		expect(world.hooks).toEqual([]);
 
@@ -332,6 +333,20 @@ describe("private items", () => {
 		);
 	});
 
+	it("keep what a guest said about them to themselves, until Rick opens them again", async () => {
+		const { world, sam } = await openForSam();
+		const both = { ...answers, "lamp/v1": no };
+		await sam.answer(both);
+		await world.show("private", ["fish"]);
+		expect(JSON.stringify(await sam.items())).not.toMatch(/fish/i);
+		await world.show("private", ["lamp"]);
+		expect(await (await sam.go("/you")).text()).toContain(
+			"Merch (not open to you right now), 2 answers",
+		);
+		await world.show("public", ["fish", "lamp"]);
+		expect((await sam.items()).mine).toEqual(both);
+	});
+
 	it("keep the privacy page hidden until Rick opens one", async () => {
 		const world = openWorld();
 		await world.publish("fish", item("Fish"));
@@ -343,12 +358,17 @@ describe("private items", () => {
 		await world.show("public", ["fish"]);
 		expect((await device.go("/privacy")).status).toBe(200);
 		expect(await (await device.go("/")).text()).toContain("/privacy");
+		await world.show("invited", ["fish"]);
+		expect((await device.go("/privacy")).status).toBe(200);
+		expect(await (await device.go("/")).text()).toContain("/privacy");
 	});
 
 	it("show the privacy page once emails are on, because every email links to it", async () => {
 		const world = openWorld();
 		await world.dash("/settings", { emails: "on" });
-		expect((await world.openDevice().go("/privacy")).status).toBe(200);
+		const device = world.openDevice();
+		expect((await device.go("/privacy")).status).toBe(200);
+		expect(await (await device.go("/")).text()).toContain("/privacy");
 	});
 
 	it("open for an invited person, and for nobody else", async () => {

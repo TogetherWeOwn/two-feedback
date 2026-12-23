@@ -331,31 +331,30 @@ admin.post("/feedback", async (c) => {
 		const isKept = action !== "dismiss" && keep.has(id);
 		return { id: Number(id), read: Number(read), status: isKept ? "approved" : "dismissed" };
 	});
-	const writes = [
-		DB.prepare(
-			`UPDATE feedback SET status = j.value ->> 'status',
-				approved_at = CASE j.value ->> 'status' WHEN 'approved' THEN ?2 END,
-				owner_note = CASE j.value ->> 'status' WHEN 'approved' THEN ?3 ELSE '' END
-			FROM json_each(?1) j WHERE feedback.id = j.value ->> 'id'
-			AND feedback.updated_at = j.value ->> 'read' AND feedback.status = 'waiting'`,
-		).bind(JSON.stringify(choices), now, String(form.get("note") ?? "").trim()),
-	];
-	if (action === "trust") {
-		writes.push(
-			DB.prepare(
-				`UPDATE people SET is_trusted = 1 WHERE id IN (SELECT person_id FROM feedback
-				WHERE is_confirmed = 1 AND id IN (SELECT value ->> 'id' FROM json_each(?)))`,
-			).bind(JSON.stringify(choices)),
-		);
-	}
-	const [saved] = await DB.batch(writes);
+	const decided = JSON.stringify(choices);
+	const decide = DB.prepare(
+		`UPDATE feedback SET status = j.value ->> 'status',
+			approved_at = CASE j.value ->> 'status' WHEN 'approved' THEN ?2 END,
+			owner_note = CASE j.value ->> 'status' WHEN 'approved' THEN ?3 ELSE '' END
+		FROM json_each(?1) j WHERE feedback.id = j.value ->> 'id'
+		AND feedback.updated_at = j.value ->> 'read' AND feedback.status = 'waiting'`,
+	).bind(decided, now, String(form.get("note") ?? "").trim());
+	// Trust also approves what someone sends later, so Rick must have read all of this first.
+	const trust = DB.prepare(
+		`UPDATE people SET is_trusted = 1 WHERE id IN (SELECT person_id FROM feedback
+			WHERE is_confirmed = 1 AND id IN (SELECT value ->> 'id' FROM json_each(?1)))
+		AND NOT EXISTS (SELECT 1 FROM json_each(?1) j LEFT JOIN feedback f ON f.id = j.value ->> 'id'
+			AND f.updated_at = j.value ->> 'read' AND f.status = 'waiting' WHERE f.id IS NULL)`,
+	).bind(decided);
+	const saved = (await DB.batch(action === "trust" ? [trust, decide] : [decide])).at(-1);
 	const missed = choices.length - (saved?.meta.changes ?? 0);
 	if (missed === 0) return c.redirect("/", 303);
 	return c.html(
 		<Admin title={missed === choices.length ? "This feedback changed" : "Some of this changed"}>
 			<p>
 				{plural(missed, "answer")} changed or was already handled after you opened the page. We
-				didn't save your choice for {missed === 1 ? "that one" : "those"}.
+				didn't save your choice for {missed === 1 ? "that one" : "those"}
+				{action === "trust" && ", and we don't trust this person yet"}.
 			</p>
 			<p>
 				<a href="/">See what's waiting now</a>

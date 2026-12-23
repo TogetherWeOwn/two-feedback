@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Item, versionsOf } from "./items.ts";
+import { type Item, mayOpen, versionsOf } from "./items.ts";
 import type { Person, Viewer } from "./people.ts";
 
 const Answer = z.strictObject({
@@ -153,15 +153,16 @@ export const MINE = `((f.person_id = ?1 AND f.is_confirmed = 1) OR (f.session = 
 
 export const isMine = (viewer: Viewer) => [viewer.person?.id ?? 0, viewer.session] as const;
 
-/** What this viewer already said about items of one type. */
+/** What this viewer already said about the items of one type that they may still open. */
 export async function answersOf(db: D1Database, viewer: Viewer, type: string) {
 	const { results } = await db
 		.prepare(
 			`SELECT i.slug || '/' || v.key AS ref, f.value, f.picks, f.note FROM feedback f
 			JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
-			WHERE ${MINE} AND i.type = ?3 ORDER BY f.updated_at`,
+			WHERE ${MINE} AND i.type = ?3 AND v.is_held <= ?5
+			AND i.visibility IN (SELECT value FROM json_each(?4)) ORDER BY f.updated_at`,
 		)
-		.bind(...isMine(viewer), type)
+		.bind(...isMine(viewer), type, mayOpen(viewer), viewer.person?.is_owner ?? 0)
 		.all<{ ref: string; value: string | null; picks: string; note: string }>();
 	return Object.fromEntries(
 		results.map(({ ref, value, picks, note }) => [

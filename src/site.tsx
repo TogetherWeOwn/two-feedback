@@ -101,13 +101,23 @@ async function coversOf(c: C, viewer: Viewer) {
 	return new Map(covers);
 }
 
+/** The privacy page becomes public when Rick opens the first item or turns emails on, never before. */
+async function showsPrivacy(db: D1Database, { session }: Viewer) {
+	if (session) return true;
+	const open = await db
+		.prepare("SELECT 1 FROM items WHERE visibility <> 'private' LIMIT 1")
+		.first();
+	return open !== null || isOn(db, "emails");
+}
+
 site.get("/", async (c) => {
 	const viewer = await viewerOf(c);
-	const [types, counts, covers, emails] = await Promise.all([
+	const [types, counts, covers, emails, hasPrivacy] = await Promise.all([
 		typesOf(c.env.DB, viewer),
 		countAnswered(c.env.DB, viewer, mayOpen(viewer)),
 		coversOf(c, viewer),
 		isOn(c.env.DB, "emails"),
+		showsPrivacy(c.env.DB, viewer),
 	]);
 	return c.html(
 		<Page title="TWO Feedback" nav={<Nav types={types} />}>
@@ -143,7 +153,7 @@ site.get("/", async (c) => {
 					);
 				})}
 			</div>
-			{(types.length > 0 || viewer.session) && (
+			{hasPrivacy && (
 				<p>
 					For {FOR_WHOM}. <a href="/privacy">What we do with your feedback</a>
 				</p>
@@ -152,13 +162,8 @@ site.get("/", async (c) => {
 	);
 });
 
-// This page becomes public when Rick opens the first item or turns emails on, never before.
 site.get("/privacy", async (c) => {
-	const { session } = await viewerOf(c);
-	const open = await c.env.DB.prepare(
-		"SELECT 1 FROM items WHERE visibility <> 'private' LIMIT 1",
-	).first();
-	if (!session && !open && !(await isOn(c.env.DB, "emails"))) return c.notFound();
+	if (!(await showsPrivacy(c.env.DB, await viewerOf(c)))) return c.notFound();
 	return c.html(
 		<Page title="What we do with your feedback" nav={<Nav />}>
 			<h1>What we do with your feedback</h1>
@@ -192,8 +197,10 @@ site.get("/privacy", async (c) => {
 					<a href="https://www.anthropic.com/legal/privacy">Anthropic's privacy policy</a>.
 				</li>
 				<li>
-					Cloudflare hosts this site, sends its emails and checks that you're a person. It sees your
-					IP address to do that. We don't save your IP address.
+					Cloudflare hosts this site, sends its emails and checks for automated submissions. It
+					processes your IP address and information about your browser to do this and to improve its
+					checks. We also use your IP address to limit repeated requests. We don't store it in our
+					feedback database.
 				</li>
 				<li>We don't sell any of this, and we don't show your feedback to other guests.</li>
 			</ul>
@@ -214,13 +221,13 @@ site.get("/privacy", async (c) => {
 			<h2>How long we keep it</h2>
 			<ul>
 				<li>
-					If you don't confirm your address, we delete your name and address 30 days after your last
-					feedback and keep your answers without them. This doesn't apply if Rick invited you or
-					chose to trust you.
+					If your email address is unconfirmed, we delete your name and address after 30 days
+					without new feedback or an invitation. We keep your answers separately. This doesn't apply
+					while you're invited or Rick trusts your feedback.
 				</li>
 				<li>
-					We delete your feedback two years after you sent it. We delete your name and address two
-					years after your last feedback or invitation.
+					We delete each answer two years after you last changed it. We delete your name and address
+					two years after your last feedback or invitation.
 				</li>
 				<li>
 					Deleted information may remain recoverable in Cloudflare's database backups for up to 30
@@ -237,14 +244,18 @@ site.get("/privacy", async (c) => {
 					A cookie remembers this browser for up to 180 days, so you can come back to your feedback.
 				</li>
 				<li>
-					The first time, your answers stay in this browser until you press Send. After that, we
-					save each answer when you give it. Answers we haven't saved yet stay in this browser. We
-					clear them the next time you open one of these pages, once a week has passed since your
-					last change on that page. This browser also remembers how you filtered each page.
+					Until you send your first feedback, your answers stay in this browser. Once we recognize
+					you, we save your answers automatically. We also save any unsent answers in this browser
+					and try to send them when you return.
 				</li>
 				<li>
-					Anyone using this browser may see your answers. The name and address you typed stay until
-					you close the tab.
+					We clear unsent answers the next time you open a feedback page after a week without
+					changes to that page's answers.
+				</li>
+				<li>This browser remembers your sort order and whether you hide answered items.</li>
+				<li>
+					Anyone using this browser may see your answers. This tab also remembers the name and email
+					address you entered until you close it.
 				</li>
 				<li>
 					Using someone else's device? Press “Forget this browser” on{" "}
@@ -254,15 +265,26 @@ site.get("/privacy", async (c) => {
 			<h2>Your choices</h2>
 			<ul>
 				<li>
-					You can see and delete what you sent on <a href="/you">Your feedback</a>.
+					Open <a href="/you">Your feedback</a> to delete what you sent or see your answers to items
+					you can still open.
 				</li>
 				<li>
 					To get a copy, correct something or delete something you can't reach, tell Rick or email{" "}
 					<a href="mailto:legal@two.gg">legal@two.gg</a>.
 				</li>
 			</ul>
+			<h2>Tracking</h2>
 			<p>
-				<small>Last changed December 22, 2026.</small>
+				We don't track your activity across other websites. Cloudflare may process browser and
+				connection information across sites that use its security checks.
+			</p>
+			<h2>Changes to this notice</h2>
+			<p>
+				When we make a significant change, we'll post the revised notice here and update its
+				effective date.
+			</p>
+			<p>
+				<small>Effective December 23, 2026.</small>
 			</p>
 		</Page>,
 	);
@@ -289,7 +311,12 @@ site.get("/you", async (c) => {
 			{sent.results.length === 0 && <p>You haven't sent any feedback from this device.</p>}
 			{sent.results.map((row) => (
 				<p>
-					<a href={`/${row.slug}?show=done`}>{row.title}</a>, {plural(row.answers, "answer")}
+					{types.some(({ slug }) => slug === row.slug) ? (
+						<a href={`/${row.slug}?show=done`}>{row.title}</a>
+					) : (
+						`${row.title} (not open to you right now)`
+					)}
+					, {plural(row.answers, "answer")}
 					{!row.is_confirmed && ". Email not confirmed yet"}
 				</p>
 			))}
