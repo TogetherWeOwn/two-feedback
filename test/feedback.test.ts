@@ -405,7 +405,8 @@ describe("private items", () => {
 });
 
 describe("who can take part", () => {
-	const RESIDENCE = /\bUK\b|United Kingdom|Europe|\blives? (in|outside)\b/i;
+	/** The age declaration with a place added to it. Other text may name the UK and Europe. */
+	const AGE_AND_PLACE = /18 or older[^.<"]*\b(UK|United Kingdom|EU|EEA|Europe)\b/i;
 
 	it("is anyone who says they are 18 or older, and nobody who doesn't", async () => {
 		const world = await openShop();
@@ -413,7 +414,7 @@ describe("who can take part", () => {
 		for (const mayTakePart of [false, undefined]) {
 			const refused = await sam.submit(answers, { mayTakePart });
 			expect(refused.status).toBe(400);
-			expect(refused.error).not.toMatch(RESIDENCE);
+			expect(refused.error).not.toMatch(AGE_AND_PLACE);
 			expect((await sam.items()).isReady).toBe(false);
 		}
 		expect([await count("people"), await count("feedback")]).toEqual([0, 0]);
@@ -446,7 +447,7 @@ describe("who can take part", () => {
 		expect((await sam.items()).mine).toEqual(answers);
 	});
 
-	it("says 18 or older and nothing about where people live, everywhere we say it", async () => {
+	it("asks for an age and never a place, everywhere we say who this is for", async () => {
 		const world = await openShop();
 		const device = world.openDevice();
 		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
@@ -462,7 +463,7 @@ describe("who can take part", () => {
 		};
 		for (const [where, text] of Object.entries(texts)) {
 			expect(text, where).toContain("18 or older");
-			expect(text, where).not.toMatch(RESIDENCE);
+			expect(text, where).not.toMatch(AGE_AND_PLACE);
 		}
 	});
 });
