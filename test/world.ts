@@ -279,10 +279,11 @@ type Page = {
 		versions: { ref: string; name: string; changed: string | null; media: MediaJson[] }[];
 	}[];
 	mine: Answers;
+	hasPairs: boolean;
 	isReady: boolean;
 	me: { name: string; email: string; updates: boolean } | null;
 };
 
-export const love = { value: "love", picks: [], note: "" };
-export const no = { value: "no", picks: [], note: "" };
-export const nothing = { value: null, picks: [], note: "" };
+export const love = { value: "love", picks: [], note: "", reasons: [] };
+export const no = { value: "no", picks: [], note: "", reasons: [] };
+export const nothing = { value: null, picks: [], note: "", reasons: [] };

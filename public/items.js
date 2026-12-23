@@ -1,4 +1,5 @@
 // Every item of one type on one page: a grid with filters, and a closer look at one item.
+import { EMPTY, pairsIn, pickPair, readDrafts } from "./pairs.js";
 import { make, onPlainClick, openPictures, showMedia } from "./viewer.js";
 
 const root = document.querySelector("#items");
@@ -35,7 +36,6 @@ function clearOldAnswers() {
 	}
 }
 
-const EMPTY = { value: null, picks: [], note: "" };
 const isEmpty = ({ value, picks, note }) => value === null && !picks.length && !note.trim();
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -46,10 +46,7 @@ function start(page) {
 
 	// ---- Answers -----------------------------------------------------------------------------
 
-	const unsent = stored(localStorage, STORE)?.answers ?? {};
-	for (const ref of Object.keys(unsent)) {
-		if (!itemOf(ref)?.versions.some((version) => version.ref === ref)) delete unsent[ref];
-	}
+	const unsent = readDrafts(stored(localStorage, STORE)?.answers, items, page.hasPairs);
 	const answerTo = (ref) => unsent[ref] ?? mine[ref] ?? EMPTY;
 	const isAnswered = (item) => !isEmpty(answerTo(item.versions[0].ref));
 	const isNewSinceAnswer = (item) =>
@@ -60,6 +57,7 @@ function start(page) {
 	function paint(item) {
 		cards.get(item)?.paint();
 		for (const painter of painters) painter();
+		paintWhy();
 		paintBar();
 	}
 
@@ -68,6 +66,12 @@ function start(page) {
 		keepUnsent();
 		if (page.isReady) saveSoon();
 		paint(itemOf(ref));
+	}
+
+	/** The same answer again takes it back. Reasons belong to one answer, so another one starts without. */
+	function answer(ref, value) {
+		asking = ref;
+		change(ref, { value: answerTo(ref).value === value ? null : value, reasons: [] });
 	}
 
 	let saveTimer;
@@ -135,8 +139,7 @@ function start(page) {
 				type: "button",
 				className: `answer-button ${tone}`,
 				textContent: label,
-				onclick: () =>
-					change(version.ref, { value: answerTo(version.ref).value === value ? null : value }),
+				onclick: () => answer(version.ref, value),
 			}),
 		);
 		return {
@@ -153,6 +156,50 @@ function start(page) {
 				});
 			},
 		};
+	}
+
+	// ---- Why ---------------------------------------------------------------------------------
+
+	/** The version or pair whose reasons are on the screen. */
+	let asking = null;
+	const whyButtons = page.reasons.map((reason) =>
+		make("button", {
+			type: "button",
+			className: "quiet",
+			textContent: reason,
+			onclick: () => {
+				const { reasons } = answerTo(asking);
+				change(asking, {
+					reasons: page.reasons.filter((one) => reasons.includes(one) !== (one === reason)),
+				});
+			},
+		}),
+	);
+	const whyLabel = make("small", { id: "why" });
+	// It sits above the buttons someone just pressed, so nothing moves under their thumb.
+	const why = make(
+		"div",
+		{ className: "why", hidden: true, role: "group", data: { "aria-labelledby": "why" } },
+		whyLabel,
+		make("div", { className: "picks" }, whyButtons),
+	);
+
+	function paintWhy() {
+		const { value, reasons } = asking ? answerTo(asking) : EMPTY;
+		why.hidden = value === null;
+		if (why.hidden) return;
+		const { title, versions } = itemOf(asking);
+		const older = versions.slice(1).find(({ ref }) => ref === asking);
+		const about = asking.includes("+") ? [] : [older ? `${title}, ${older.name}` : title];
+		whyLabel.textContent = [...about, "Why? Tap any that fit, or none."].join(". ");
+		page.reasons.forEach((reason, at) => {
+			whyButtons[at].setAttribute("aria-pressed", String(reasons.includes(reason)));
+		});
+	}
+
+	function askWhy(ref) {
+		asking = ref;
+		paintWhy();
 	}
 
 	// ---- The grid ----------------------------------------------------------------------------
@@ -375,6 +422,8 @@ function start(page) {
 		textContent: "Go one at a time",
 		onclick: () => open(list.find((item) => !isAnswered(item)) ?? list[0]),
 	});
+	const WHICH = "Which one would you buy?";
+	const pairs = page.hasPairs ? pairsIn(items) : [];
 	const isWide = matchMedia("(min-width: 760px)");
 	const filters = make(
 		"details",
@@ -409,6 +458,13 @@ function start(page) {
 			make("label", { className: "choice" }, inputs.hide, "Hide what I answered"),
 			found,
 			oneByOne,
+			pairs.some(({ length }) => length > 0) &&
+				make("button", {
+					type: "button",
+					className: "quiet",
+					textContent: WHICH,
+					onclick: openPairs,
+				}),
 		),
 	);
 
@@ -645,6 +701,7 @@ function start(page) {
 			make(
 				"footer",
 				{ className: "closer-bottom" },
+				why,
 				step(-1, "Back"),
 				isSideBySide ? make("span", { textContent: "Answer the ones you like" }) : use(answers),
 				step(1, "Next"),
@@ -655,6 +712,7 @@ function start(page) {
 			painters.add(part.paint);
 			part.paint();
 		}
+		askWhy(isSideBySide ? null : version.ref);
 		// The next picture is ready before anyone asks for it.
 		const next = list[at + 1]?.versions[0].media[0];
 		if (next?.kind === "picture") new Image().src = next.src;
@@ -689,7 +747,7 @@ function start(page) {
 		painters.clear();
 		cards.get(shown.item)?.element.scrollIntoView({ block: "nearest" });
 		closerBody.replaceChildren();
-		document.body.append(bar);
+		putBarBack();
 		shown = null;
 		document.title = `${typeTitle} · TWO Feedback`;
 		// Back closes the item too, so an item opened here takes its step in the history along.
@@ -716,6 +774,100 @@ function start(page) {
 		}
 	});
 
+	// ---- Which one would you buy? ------------------------------------------------------------
+
+	const chooser = make("dialog", { className: "closer chooser", ariaLabel: WHICH });
+	const chooserBody = make("div", { className: "closer-body" });
+	/** Pairs someone saw since the page opened. A skipped one doesn't come back until the next visit. */
+	const seen = new Set();
+
+	function askPair() {
+		const pair = pickPair(pairs, ({ ref }) => !seen.has(ref) && isEmpty(answerTo(ref)));
+		painters.clear();
+		askWhy(pair?.ref ?? null);
+		const buttons = [];
+		const choose = (choice, className, ...inside) => {
+			const button = make(
+				"button",
+				{ type: "button", className, onclick: () => answer(pair.ref, choice) },
+				...inside,
+			);
+			buttons.push([choice, button]);
+			return button;
+		};
+		const next = make("button", { type: "button", onclick: askPair });
+		chooserBody.replaceChildren(
+			make(
+				"header",
+				{ className: "closer-top" },
+				make("h2", { textContent: WHICH }),
+				make("button", {
+					type: "button",
+					className: "quiet",
+					textContent: "Close",
+					onclick: () => chooser.close(),
+				}),
+			),
+			make(
+				"div",
+				{ className: "closer-main", tabIndex: -1 },
+				pair
+					? make(
+							"div",
+							{ className: "pair", role: "group", ariaLabel: WHICH },
+							pair.sides.map(({ item, version, choice }) =>
+								choose(
+									choice,
+									"quiet",
+									picture(version.cover, version.media[0].alt),
+									make("strong", { textContent: item.title }),
+									make("small", { textContent: version.details || item.kind }),
+								),
+							),
+						)
+					: make("p", { textContent: "That's every pair for now. Thank you." }),
+			),
+			...(pair
+				? [
+						make(
+							"footer",
+							{ className: "closer-bottom" },
+							why,
+							choose("neither", "quiet", "Neither"),
+							next,
+						),
+					]
+				: []),
+		);
+		if (pair) {
+			seen.add(pair.ref);
+			const paintPair = () => {
+				const { value } = answerTo(pair.ref);
+				for (const [choice, button] of buttons) {
+					button.setAttribute("aria-pressed", String(choice === value));
+				}
+				next.textContent = value === null ? "Skip" : "Next";
+				next.className = value === null ? "quiet" : "";
+			};
+			painters.add(paintPair);
+			paintPair();
+		}
+		chooserBody.querySelector(".closer-main").focus({ preventScroll: true });
+	}
+
+	function openPairs() {
+		chooser.append(bar);
+		chooser.showModal();
+		askPair();
+	}
+
+	chooser.append(chooserBody);
+	chooser.addEventListener("close", () => {
+		painters.clear();
+		chooserBody.replaceChildren();
+		putBarBack();
+	});
+
 	// ---- Sending for the first time ----------------------------------------------------------
 
 	const status = make("p", { data: { "aria-live": "polite" } });
@@ -731,7 +883,13 @@ function start(page) {
 		textContent: "Reload",
 		onclick: () => location.reload(),
 	});
-	const bar = make("div", { className: "bar" }, progress, status, reload, send);
+	const bar = make("div", { className: "bar" }, why, progress, status, reload, send);
+
+	function putBarBack() {
+		askWhy(null);
+		bar.prepend(why);
+		document.body.append(bar);
+	}
 
 	function paintBar() {
 		const answered = items.filter(isAnswered).length;
@@ -740,7 +898,10 @@ function start(page) {
 		send.hidden = page.isReady || waiting === 0;
 		reload.hidden = !trouble || trouble.canRetry;
 		const state = page.isReady
-			? trouble?.error || (isSaving || waiting > 0 ? "Saving…" : answered > 0 && "Saved")
+			? trouble?.error ||
+				(isSaving || waiting > 0
+					? "Saving…"
+					: Object.values(mine).some((one) => !isEmpty(one)) && "Saved")
 			: waiting > 0 && "Not sent yet";
 		status.textContent = [`${answered} of ${items.length} answered`, state]
 			.filter(Boolean)
@@ -883,8 +1044,8 @@ function start(page) {
 
 	readAddress();
 	root.replaceChildren(toolbar, grid, nothing);
-	// The bar and both dialogs sit outside the page's column.
-	document.body.append(bar, closer, form);
+	// The bar and the dialogs sit outside the page's column.
+	document.body.append(bar, closer, chooser, form);
 	showFilters();
 	unfold();
 	draw();

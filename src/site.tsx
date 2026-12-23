@@ -7,9 +7,11 @@ import {
 	type Details,
 	deletePerson,
 	deleteSession,
+	hasPairs,
 	isMine,
 	MINE,
 	matchAnswers,
+	REASONS,
 	type Sender,
 	Submission,
 	saveAnswers,
@@ -557,6 +559,7 @@ async function isHuman(c: C, answer: string | undefined) {
 }
 
 const versionJson = (item: Item, version: Version) => ({
+	id: version.id,
 	ref: version.ref,
 	name: versionName(item, version),
 	made: day(version.made),
@@ -601,6 +604,8 @@ site.get("/api/items/:type", async (c) => {
 			versions: versionsOf(item).map((version) => versionJson(item, version)),
 		})),
 		mine,
+		reasons: REASONS,
+		hasPairs: hasPairs(type),
 		isReady: sender !== null && isReady(sender),
 		me: person && {
 			name: person.name,
