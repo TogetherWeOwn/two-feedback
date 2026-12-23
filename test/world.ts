@@ -11,7 +11,7 @@ import type { Item } from "../src/format.ts";
 import worker from "../src/index.ts";
 import { sha256 } from "../src/people.ts";
 
-type Sent = { to: string; subject: string; text: string };
+type Sent = { to: string; subject: string; text: string; html: string };
 
 const OPTIONS = [
 	{ value: "love", label: "I love it", tone: "good" as const },

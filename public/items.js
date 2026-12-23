@@ -958,12 +958,7 @@ function start(page) {
 			}),
 			nameLabel,
 			emailLabel,
-			make(
-				"label",
-				{ className: "choice" },
-				mayTakePart,
-				"I'm 18 or older and live outside the UK and Europe",
-			),
+			make("label", { className: "choice" }, mayTakePart, "I'm 18 or older"),
 			updatesLabel,
 			make(
 				"small",

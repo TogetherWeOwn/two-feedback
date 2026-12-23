@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import form from "../public/items.js?raw";
 import { item, love, no, nothing, openWorld } from "./world.ts";
 
 const answers = { "fish/v1": love };
@@ -399,6 +400,69 @@ describe("private items", () => {
 				.first("id");
 			await world.dash(`/people/${id}`, { do: action });
 			expect((await kim.go("/merch")).status, action).toBe(404);
+		}
+	});
+});
+
+describe("who can take part", () => {
+	const RESIDENCE = /\bUK\b|United Kingdom|Europe|\blives? (in|outside)\b/i;
+
+	it("is anyone who says they are 18 or older, and nobody who doesn't", async () => {
+		const world = await openShop();
+		const sam = world.openDevice();
+		for (const mayTakePart of [false, undefined]) {
+			const refused = await sam.submit(answers, { mayTakePart });
+			expect(refused.status).toBe(400);
+			expect(refused.error).not.toMatch(RESIDENCE);
+			expect((await sam.items()).isReady).toBe(false);
+		}
+		expect([await count("people"), await count("feedback")]).toEqual([0, 0]);
+		expect(world.mails).toHaveLength(0);
+
+		expect((await sam.submit(answers, { mayTakePart: false })).error).toContain("18 or older");
+		expect(await sam.submit(answers, { mayTakePart: true })).toMatchObject({ status: 200 });
+		expect([await count("people"), await count("feedback")]).toEqual([1, 1]);
+	});
+
+	it("still includes guests from before, with the same answers and items", async () => {
+		const { world, sam } = await openForSam();
+		await world.show("private", ["lamp"]);
+		const earlier = Date.parse("2026-12-22T12:00:00Z");
+		await env.DB.prepare("UPDATE people SET agreed_at = ?").bind(earlier).run();
+		const before = await sam.items();
+		expect(before).toMatchObject({ isReady: true, mine: answers });
+		expect(before.items.map(({ id }) => id)).toEqual(["fish"]);
+
+		expect(await sam.answer({ "fish/v1": no })).toMatchObject({ status: 200 });
+		expect((await sam.items()).mine).toEqual({ "fish/v1": no });
+		expect(await env.DB.prepare("SELECT agreed_at FROM people").first("agreed_at")).toBe(earlier);
+	});
+
+	it("still asks a guest who never said they are an adult", async () => {
+		const { sam } = await openForSam();
+		await env.DB.prepare("UPDATE people SET agreed_at = NULL").run();
+		expect((await sam.items()).isReady).toBe(false);
+		expect(await sam.answer({ "fish/v1": no })).toMatchObject({ status: 403, needsDetails: true });
+		expect((await sam.items()).mine).toEqual(answers);
+	});
+
+	it("says 18 or older and nothing about where people live, everywhere we say it", async () => {
+		const world = await openShop();
+		const device = world.openDevice();
+		const invite = { name: "Kim", email: "kim@example.com", send: "on" };
+		const { link } = await world.invite(invite);
+		const texts = {
+			form,
+			home: await (await device.go("/")).text(),
+			privacy: await (await device.go("/privacy")).text(),
+			invitation: await (await device.go(link)).text(),
+			dashboard: await (await world.dash("/people")).text(),
+			email: world.mails[0]?.text,
+			emailHtml: world.mails[0]?.html,
+		};
+		for (const [where, text] of Object.entries(texts)) {
+			expect(text, where).toContain("18 or older");
+			expect(text, where).not.toMatch(RESIDENCE);
 		}
 	});
 });

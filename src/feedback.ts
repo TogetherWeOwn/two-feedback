@@ -39,7 +39,7 @@ export const Details = z.strictObject({
 		.max(254)
 		.pipe(z.union([z.literal(""), z.email()])),
 	updates: z.boolean(),
-	/** The guest is an adult and lives where we can take feedback from. */
+	/** The guest says they are 18 or older. */
 	mayTakePart: z.boolean(),
 	turnstile: z.string().max(4096).optional(),
 });

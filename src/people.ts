@@ -17,6 +17,7 @@ export type Person = {
 	is_trusted: number;
 	is_blocked: number;
 	is_invited: number;
+	/** When they said they are 18 or older. Older rows also say they live outside the UK and Europe. */
 	agreed_at: number | null;
 };
 
