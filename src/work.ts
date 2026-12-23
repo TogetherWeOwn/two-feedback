@@ -1,62 +1,60 @@
 import { hideDetails } from "./hide.ts";
-import { newRoundMail, sendMail } from "./mail.tsx";
-import { DAY, isOn, rowsOf } from "./people.ts";
+import { newsMail, sendMail } from "./mail.tsx";
+import { DAY, isOn } from "./people.ts";
 
 const MINUTE = 60 * 1000;
-const WAIT_AFTER_LAST_APPROVAL = 10 * MINUTE;
-const LONGEST_WAIT = 60 * MINUTE;
+/** Someone who answers a whole page saves as they go, so wait until they are done. */
+const WAIT_AFTER_LAST_APPROVAL = 15 * MINUTE;
+const LONGEST_WAIT = 6 * 60 * MINUTE;
 const DELIVER_AGAIN_AFTER = 2 * 60 * MINUTE;
 const MAILS_PER_RUN = 40;
 
+/** SQL for approved feedback `f` on items `i` that isn't in a batch yet. */
+export const READY = `feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
+	WHERE f.status = 'approved' AND f.batch_id IS NULL`;
+
 /**
- * Groups a round's approved feedback into one batch. A round has one open batch at a time, so
- * two runs never change the same designs together.
+ * Groups the approved feedback on one type into a batch. A type has one open batch at a time, so
+ * two runs never change the same item together.
  */
-export async function makeBatches(db: D1Database, onlyRound?: number) {
+export async function makeBatches(db: D1Database, onlyType: string | null = null) {
 	const now = Date.now();
 	const { results } = await db
 		.prepare(
-			`SELECT round_id FROM responses r WHERE status = 'approved' AND batch_id IS NULL
-			AND NOT EXISTS (SELECT 1 FROM batches b WHERE b.round_id = r.round_id AND b.done_at IS NULL)
-			AND (?1 IS NULL OR round_id = ?1)
-			GROUP BY round_id
-			HAVING ?1 IS NOT NULL OR MAX(approved_at) <= ?2 OR MIN(approved_at) <= ?3`,
+			`SELECT i.type FROM ${READY}
+			AND NOT EXISTS (SELECT 1 FROM batches b WHERE b.type = i.type AND b.done_at IS NULL)
+			AND (?1 IS NULL OR i.type = ?1)
+			GROUP BY i.type
+			HAVING ?1 IS NOT NULL OR MAX(f.approved_at) <= ?2 OR MIN(f.approved_at) <= ?3`,
 		)
-		.bind(onlyRound ?? null, now - WAIT_AFTER_LAST_APPROVAL, now - LONGEST_WAIT)
-		.all<{ round_id: number }>();
-	for (const { round_id } of results) {
+		.bind(onlyType, now - WAIT_AFTER_LAST_APPROVAL, now - LONGEST_WAIT)
+		.all<{ type: string }>();
+	for (const { type } of results) {
 		const id = crypto.randomUUID();
 		await db.batch([
-			db
-				.prepare("INSERT INTO batches (id, round_id, created_at) VALUES (?, ?, ?)")
-				.bind(id, round_id, now),
+			db.prepare("INSERT INTO batches (id, type, created_at) VALUES (?, ?, ?)").bind(id, type, now),
 			db
 				.prepare(
-					`UPDATE responses SET batch_id = ? WHERE round_id = ? AND status = 'approved' AND batch_id IS NULL`,
+					`UPDATE feedback SET batch_id = ?1 WHERE id IN (SELECT f.id FROM ${READY} AND i.type = ?2)`,
 				)
-				.bind(id, round_id),
+				.bind(id, type),
 		]);
 	}
-	return results.length;
 }
 
 /** Tells Poppy which batches are waiting. The message holds an id, never what anyone wrote. */
 export async function deliverBatches(env: Env) {
 	const { results } = await env.DB.prepare(
-		`SELECT b.id, r.type, r.slug FROM batches b JOIN rounds r ON r.id = b.round_id
-		WHERE b.started_at IS NULL AND b.done_at IS NULL
-		AND (b.delivered_at IS NULL OR (b.delivered_at <= ? AND b.attempts < 4))`,
+		`SELECT id, type FROM batches WHERE started_at IS NULL AND done_at IS NULL
+		AND (delivered_at IS NULL OR (delivered_at <= ? AND attempts < 4))`,
 	)
 		.bind(Date.now() - DELIVER_AGAIN_AFTER)
-		.all<{ id: string; type: string; slug: string }>();
+		.all<{ id: string; type: string }>();
 	for (const batch of results) {
 		const response = await fetch(env.POPPY_WEBHOOK, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				batch: batch.id,
-				round: `${batch.type}/${batch.slug}`,
-			}),
+			body: JSON.stringify({ batch: batch.id, type: batch.type }),
 		}).catch((error: unknown) => {
 			console.error("The batch was not delivered", batch.id, String(error));
 			return null;
@@ -73,62 +71,70 @@ export async function deliverBatches(env: Env) {
 	}
 }
 
-/** SQL that is true when person `p` asked for updates and may answer round `r` right now. */
+/** SQL that is true when person `p` asked for news and can open something of type `t` right now. */
 const HEARS = `p.updates_at IS NOT NULL AND p.email_confirmed_at IS NOT NULL AND p.is_blocked = 0
-	AND r.is_open = 1 AND (r.visibility = 'public' OR (r.visibility = 'invited' AND EXISTS (
-		SELECT 1 FROM invites i WHERE i.round_id = r.id AND i.person_id = p.id)))`;
+	AND EXISTS (SELECT 1 FROM items i WHERE i.type = t.slug
+		AND (i.visibility = 'public' OR (i.visibility = 'invited' AND p.is_invited = 1)))`;
 
-/** Who hears about a round and hasn't yet. */
-const READERS = `SELECT p.id FROM people p, rounds r WHERE r.id = ?1 AND ${HEARS}
-	AND NOT EXISTS (SELECT 1 FROM announcements a WHERE a.round_id = r.id AND a.person_id = p.id)`;
+/** Who hears about a type and has no email about it on the way. */
+const READERS = `SELECT p.id FROM people p, types t WHERE t.slug = ?1 AND ${HEARS}
+	AND NOT EXISTS (SELECT 1 FROM announcements a WHERE a.type = t.slug AND a.person_id = p.id
+		AND (a.sent_at IS NULL AND a.error IS NULL))`;
 
-export async function countReaders(db: D1Database, roundId: number) {
-	const row = await db
+export async function countReaders(db: D1Database, type: string) {
+	const count = await db
 		.prepare(`SELECT COUNT(*) AS n FROM (${READERS})`)
-		.bind(roundId)
-		.first<{ n: number }>();
-	return row?.n ?? 0;
+		.bind(type)
+		.first<number>("n");
+	return count ?? 0;
 }
 
-export async function announce(db: D1Database, roundId: number) {
+export async function announce(db: D1Database, type: string) {
 	await db
 		.prepare(
-			`INSERT INTO announcements (round_id, person_id, created_at) SELECT ?1, id, ?2 FROM (${READERS})`,
+			`INSERT INTO announcements (type, person_id, created_at) SELECT ?1, id, ?2 FROM (${READERS})`,
 		)
-		.bind(roundId, Date.now())
+		.bind(type, Date.now())
 		.run();
 }
 
-/** Looks again before every email, so nothing goes out after Rick closes a round or turns emails off. */
+/** Forgets the emails that wait for people who can't open anything of a type anymore. */
+export async function dropAnnouncements(db: D1Database, type: string) {
+	await db
+		.prepare(
+			`DELETE FROM announcements WHERE type = ?1 AND sent_at IS NULL
+			AND person_id NOT IN (SELECT p.id FROM people p, types t WHERE t.slug = ?1 AND ${HEARS})`,
+		)
+		.bind(type)
+		.run();
+}
+
+/** Looks again before every email, so nothing goes out after Rick hides the items or turns emails off. */
 export async function sendAnnouncements(env: Env) {
 	const next = env.DB.prepare(
-		`SELECT a.round_id, a.person_id, p.email, p.stop_token, r.type, r.slug, r.title, r.description
-		FROM announcements a JOIN people p ON p.id = a.person_id JOIN rounds r ON r.id = a.round_id
-		WHERE a.sent_at IS NULL AND a.error IS NULL AND ${HEARS}
+		`SELECT a.id, p.email, p.stop_token, t.slug, t.title, t.description
+		FROM announcements a JOIN people p ON p.id = a.person_id JOIN types t ON t.slug = a.type
+		WHERE a.sent_at IS NULL AND a.error IS NULL AND a.created_at > ? AND ${HEARS}
 		LIMIT 1`,
-	);
+	).bind(Date.now() - DAY);
 	for (let sent = 0; sent < MAILS_PER_RUN; sent++) {
 		if (!(await isOn(env.DB, "emails"))) return;
 		const row = await next.first<{
-			round_id: number;
-			person_id: number;
+			id: number;
 			email: string;
 			stop_token: string;
-			type: string;
 			slug: string;
 			title: string;
 			description: string;
 		}>();
 		if (!row) return;
-		const url = `${env.SITE_URL}/${row.type}/${row.slug}/`;
-		const error = await sendMail(env, row, newRoundMail(row.title, row.description, url)).then(
+		const mail = newsMail(row.title, row.description, `${env.SITE_URL}/${row.slug}`);
+		const error = await sendMail(env, row, mail).then(
 			() => null,
 			(problem: unknown) => String(problem),
 		);
-		await env.DB.prepare(
-			"UPDATE announcements SET sent_at = ?, error = ? WHERE round_id = ? AND person_id = ?",
-		)
-			.bind(error ? null : Date.now(), error, row.round_id, row.person_id)
+		await env.DB.prepare("UPDATE announcements SET sent_at = ?, error = ? WHERE id = ?")
+			.bind(error ? null : Date.now(), error, row.id)
 			.run();
 	}
 }
@@ -137,52 +143,33 @@ export async function sendAnnouncements(env: Env) {
 export async function forget(db: D1Database) {
 	const now = Date.now();
 	const unconfirmed = `SELECT id FROM people WHERE is_owner = 0 AND email_confirmed_at IS NULL
-		AND is_trusted = 0 AND seen_at < ? AND id NOT IN (SELECT person_id FROM invites)`;
-	const [notes, answers] = await db.batch([
-		db
-			.prepare(
-				`SELECT r.id, r.note, r.owner_note, p.name FROM responses r JOIN people p ON p.id = r.person_id
-				WHERE p.id IN (${unconfirmed})`,
-			)
-			.bind(now - 30 * DAY),
-		db
-			.prepare(
-				`SELECT a.response_id AS id, a.version_id, a.note, p.name FROM answers a
-				JOIN responses r ON r.id = a.response_id JOIN people p ON p.id = r.person_id
-				WHERE p.id IN (${unconfirmed}) AND a.note <> ''`,
-			)
-			.bind(now - 30 * DAY),
-	]);
+		AND is_trusted = 0 AND is_invited = 0 AND seen_at < ?`;
+	const { results } = await db
+		.prepare(
+			`SELECT f.id, f.note, f.owner_note, p.name FROM feedback f JOIN people p ON p.id = f.person_id
+			WHERE p.id IN (${unconfirmed}) AND (f.note <> '' OR f.owner_note <> '')`,
+		)
+		.bind(now - 30 * DAY)
+		.all<{ id: number; note: string; owner_note: string; name: string }>();
 	// Once the name is gone, nothing can find it in the notes anymore. So it leaves both together.
-	const cleanNotes = rowsOf<{ id: number; note: string; owner_note: string; name: string }>(
-		notes,
-	).map(({ name, ...row }) => ({
-		...row,
-		note: hideDetails(row.note, name),
-		owner_note: hideDetails(row.owner_note, name),
+	const clean = results.map(({ id, note, owner_note, name }) => ({
+		id,
+		note: hideDetails(note, name),
+		owner_note: hideDetails(owner_note, name),
 	}));
-	const cleanAnswers = rowsOf<{ id: number; version_id: number; note: string; name: string }>(
-		answers,
-	).map(({ name, ...row }) => ({ ...row, note: hideDetails(row.note, name) }));
 	await db.batch([
 		db
 			.prepare(
-				`UPDATE responses SET note = j.value ->> 'note', owner_note = j.value ->> 'owner_note'
-				FROM json_each(?) j WHERE responses.id = j.value ->> 'id'`,
+				`UPDATE feedback SET note = j.value ->> 'note', owner_note = j.value ->> 'owner_note'
+				FROM json_each(?) j WHERE feedback.id = j.value ->> 'id'`,
 			)
-			.bind(JSON.stringify(cleanNotes)),
+			.bind(JSON.stringify(clean)),
 		db
-			.prepare(
-				`UPDATE answers SET note = j.value ->> 'note' FROM json_each(?) j
-				WHERE response_id = j.value ->> 'id' AND version_id = j.value ->> 'version_id'`,
-			)
-			.bind(JSON.stringify(cleanAnswers)),
-		db
-			.prepare(`UPDATE responses SET person_id = NULL WHERE person_id IN (${unconfirmed})`)
+			.prepare(`UPDATE feedback SET person_id = NULL WHERE person_id IN (${unconfirmed})`)
 			.bind(now - 30 * DAY),
 		db.prepare(`DELETE FROM people WHERE id IN (${unconfirmed})`).bind(now - 30 * DAY),
 		db.prepare("DELETE FROM people WHERE is_owner = 0 AND seen_at < ?").bind(now - 730 * DAY),
-		db.prepare("DELETE FROM responses WHERE updated_at < ?").bind(now - 730 * DAY),
+		db.prepare("DELETE FROM feedback WHERE updated_at < ?").bind(now - 730 * DAY),
 		db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
 		db.prepare("DELETE FROM links WHERE expires_at < ?").bind(now),
 		db.prepare("DELETE FROM stop_links WHERE mailed_at < ?").bind(now - 60 * DAY),

@@ -2,13 +2,29 @@ import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
 import type { Child } from "hono/jsx";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { hashOf, sendFile } from "./files.ts";
+import { deletePerson, type Vote, votesOn } from "./feedback.ts";
+import { sendMedia } from "./files.ts";
+import type { Option } from "./format.ts";
+import {
+	coverOf,
+	heldItems,
+	type Item,
+	isVisibility,
+	itemsOf,
+	OWNER,
+	type Stored,
+	typesOf,
+	type Version,
+	versionName,
+	versionsOf,
+	WHO,
+} from "./items.ts";
 import { COMPANY, day, FOR_WHOM, Page, plural, time } from "./layout.tsx";
 import {
 	confirmMail,
 	inviteMail,
 	type Mail,
-	newRoundMail,
+	newsMail,
 	STOP,
 	sendMail,
 	signInMail,
@@ -23,17 +39,14 @@ import {
 	rowsOf,
 	sha256,
 } from "./people.ts";
-import { deletePerson, latestAnswers } from "./responses.ts";
-import type { Option } from "./round.ts";
 import {
-	type Design,
-	designsOfRound,
-	OWNER,
-	type RoundRow,
-	type Version,
-	versionName,
-} from "./rounds.ts";
-import { announce, countReaders, deliverBatches, makeBatches } from "./work.ts";
+	announce,
+	countReaders,
+	deliverBatches,
+	dropAnnouncements,
+	makeBatches,
+	READY,
+} from "./work.ts";
 
 type App = { Bindings: Env };
 type C = Context<App>;
@@ -78,7 +91,7 @@ const Admin = ({ title, children }: { title: string; children: Child }) => (
 					TWO Feedback
 				</a>
 				<a href="/">Feedback</a>
-				<a href="/rounds">Rounds</a>
+				<a href="/works">All work</a>
 				<a href="/people">People</a>
 				<a href="/settings">Emails</a>
 				<form method="post" action="/review">
@@ -94,118 +107,114 @@ const Admin = ({ title, children }: { title: string; children: Child }) => (
 	</Page>
 );
 
-const picture = (version: { id: number; image: string | null }) =>
-	version.image ? (
-		<img src={`/picture/${version.id}`} alt="" loading="lazy" />
-	) : (
-		<span class="blank" aria-hidden="true" />
-	);
+const Cover = ({ src }: { src: string | null }) =>
+	src ? <img src={src} alt="" loading="lazy" /> : <span class="blank" aria-hidden="true" />;
 
-admin.get("/picture/:id", async (c) => {
-	const version = await c.env.DB.prepare("SELECT round_id, image FROM versions WHERE id = ?")
-		.bind(c.req.param("id"))
-		.first<{ round_id: number; image: string | null }>();
-	const hash = version?.image && (await hashOf(c.env.DB, version.round_id, version.image));
-	return hash ? sendFile(c, version.image ?? "", hash) : c.notFound();
-});
+admin.get("/media/:version/:name", (c) => sendMedia(c, OWNER));
 
 type Waiting = {
 	id: number;
-	round_id: number;
-	title: string;
-	note: string;
-	is_confirmed: number;
 	updated_at: number;
-	name: string | null;
-	email: string | null;
-	status: "waiting" | "approved";
-};
-
-type Given = {
-	response_id: number;
-	version_id: number;
-	label: string;
-	image: string | null;
-	number: number;
-	newest: number;
-	options: string;
 	value: string | null;
 	picks: string;
 	note: string;
+	is_confirmed: number;
+	/** The person, or the device when we don't know who it is. */
+	sender: string;
+	name: string | null;
+	email: string | null;
+	type: string;
+	slug: string;
+	title: string;
+	version_id: number;
+	number: number;
+	newest: number;
+	media: string;
+	options: string;
 };
 
-const Answer = ({ given }: { given: Given }) => {
-	const option = (JSON.parse(given.options) as Option[]).find((o) => o.value === given.value);
-	const picks = JSON.parse(given.picks) as string[];
+const coverFor = (row: Pick<Waiting, "version_id" | "media">) =>
+	coverOf({ id: row.version_id, media: JSON.parse(row.media) as Stored[] });
+
+const Said = ({
+	vote,
+	options,
+}: {
+	vote: Pick<Vote, "value" | "picks" | "note">;
+	options: Option[];
+}) => {
+	const option = options.find(({ value }) => value === vote.value);
+	const picks = JSON.parse(vote.picks) as string[];
 	return (
-		<label class="answer">
-			<input type="checkbox" name="keep" value={String(given.version_id)} checked />
-			{picture({ id: given.version_id, image: given.image })}
-			<span class="stack">
-				<strong>{given.label}</strong>
-				{given.number < given.newest && (
-					<small>{given.number === 1 ? "First version" : `Version ${given.number}`}</small>
-				)}
-				{option && <span class={`mark ${option.tone}`}>{option.label}</span>}
-				{picks.length > 0 && <span>Favorites: {picks.join(", ")}</span>}
-				{given.note && <q>{given.note}</q>}
-			</span>
-		</label>
+		<>
+			{option && <span class={`mark ${option.tone}`}>{option.label}</span>}
+			{picks.length > 0 && <span>Favorites: {picks.join(", ")}</span>}
+			{vote.note && <q>{vote.note}</q>}
+		</>
 	);
 };
 
-const Response = ({ row, answers }: { row: Waiting; answers: Given[] }) => (
-	<form method="post" action={`/responses/${row.id}`} class="card stack">
-		<input type="hidden" name="read" value={String(row.updated_at)} />
-		<h2>
-			{row.name ?? "Someone"} on {row.title}
-		</h2>
-		<small>
-			{time(row.updated_at)} · {row.email ?? "No email address"}
-			{row.email && !row.is_confirmed && ", not confirmed"}
-		</small>
-		{row.note && <q>{row.note}</q>}
-		{answers.length > 0 && (
-			<details open={answers.length <= 6}>
-				<summary>{plural(answers.length, "answer")}. Untick any you want to leave out</summary>
+/** Everything one person is waiting to have read. */
+const Sender = ({ rows }: { rows: [Waiting, ...Waiting[]] }) => {
+	const [{ name, email, is_confirmed }] = rows;
+	return (
+		<form method="post" action="/feedback" class="card stack">
+			<h2>{name ?? "Someone"}</h2>
+			<small>
+				{plural(rows.length, "answer")}, last {time(Math.max(...rows.map((row) => row.updated_at)))}{" "}
+				· {email ?? "No email address"}
+				{email && !is_confirmed && ", not confirmed"}
+			</small>
+			<details open={rows.length <= 12}>
+				<summary>Untick any you want to leave out</summary>
 				<div class="answers">
-					{answers.map((given) => (
-						<Answer given={given} />
+					{rows.map((row) => (
+						<label class="answer">
+							<input type="hidden" name="shown" value={`${row.id}:${row.updated_at}`} />
+							<input type="checkbox" name="keep" value={String(row.id)} checked />
+							<Cover src={coverFor(row)} />
+							<span class="stack">
+								<strong>{row.title}</strong>
+								{row.number < row.newest && (
+									<small>{row.number === 1 ? "First version" : `Version ${row.number}`}</small>
+								)}
+								<Said vote={row} options={JSON.parse(row.options)} />
+							</span>
+						</label>
 					))}
 				</div>
 			</details>
-		)}
-		<label class="stack">
-			Your note to Poppy (optional)
-			<textarea name="note" rows={2} maxlength={1000} />
-		</label>
-		<div class="row">
-			<button type="submit" name="do" value="approve">
-				Approve
-			</button>
-			{row.is_confirmed === 1 && (
-				<button type="submit" name="do" value="trust" class="quiet">
-					Approve, and always from now on
+			<label class="stack">
+				Your note to Poppy (optional)
+				<textarea name="note" rows={2} maxlength={1000} />
+			</label>
+			<div class="row">
+				<button type="submit" name="do" value="approve">
+					Approve
 				</button>
-			)}
-			<button type="submit" name="do" value="dismiss" class="quiet">
-				Dismiss
-			</button>
-		</div>
-	</form>
-);
+				{is_confirmed === 1 && (
+					<button type="submit" name="do" value="trust" class="quiet">
+						Approve, and always from now on
+					</button>
+				)}
+				<button type="submit" name="do" value="dismiss" class="quiet">
+					Dismiss
+				</button>
+			</div>
+		</form>
+	);
+};
 
 type BatchRow = {
-	id: string;
 	title: string;
+	type: string;
 	people: number;
+	answers: number;
 	created_at: number;
 	delivered_at: number | null;
 	started_at: number | null;
 	done_at: number | null;
 	summary: string | null;
-	next_id: number | null;
-	next_title: string | null;
 };
 
 function batchState(batch: BatchRow) {
@@ -217,60 +226,85 @@ function batchState(batch: BatchRow) {
 
 const Batch = ({ batch }: { batch: BatchRow }) => (
 	<div class="card stack">
-		<strong>{batch.title}</strong>
+		<strong>
+			<a href={`/works/${batch.type}`}>{batch.title}</a>
+		</strong>
 		<small>
-			{plural(batch.people, "person", "people")} · {batchState(batch)}
+			{plural(batch.answers, "answer")} from {plural(batch.people, "person", "people")} ·{" "}
+			{batchState(batch)}
 		</small>
 		{batch.summary && <p>{batch.summary}</p>}
-		{batch.next_id && (
-			<p>
-				New version: <a href={`/rounds/${batch.next_id}`}>{batch.next_title}</a>
-			</p>
-		)}
 	</div>
 );
 
 admin.get("/", async (c) => {
 	const { DB } = c.env;
-	const [responses, answers, batches] = await DB.batch([
+	const [waiting, approved, batches] = await DB.batch([
 		DB.prepare(
-			`SELECT r.*, o.title, p.name, p.email FROM responses r JOIN rounds o ON o.id = r.round_id
-			LEFT JOIN people p ON p.id = r.person_id
-			WHERE r.status = 'waiting' OR (r.status = 'approved' AND r.batch_id IS NULL)
-			ORDER BY r.updated_at LIMIT 50`,
+			`SELECT f.id, f.updated_at, f.value, f.picks, f.note, f.is_confirmed,
+				COALESCE(f.person_id || '/' || f.is_confirmed, 'device ' || f.session, 'answer ' || f.id) AS sender,
+				p.name, p.email, i.type, i.slug, i.title, v.id AS version_id, v.number, v.media,
+				(SELECT MAX(number) FROM versions WHERE item_id = i.id) AS newest,
+				COALESCE(v.options, t.options) AS options
+			FROM feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
+			JOIN types t ON t.slug = i.type LEFT JOIN people p ON p.id = f.person_id
+			WHERE f.status = 'waiting' ORDER BY f.updated_at LIMIT 400`,
 		),
 		DB.prepare(
-			`SELECT a.*, v.label, v.image, v.number, v.options,
-				(SELECT MAX(number) FROM versions n WHERE n.design = v.design) AS newest
-			FROM answers a JOIN versions v ON v.id = a.version_id JOIN responses r ON r.id = a.response_id
-			WHERE r.status = 'waiting' ORDER BY v.round_id DESC, v.position`,
+			`SELECT * FROM (
+				SELECT t.slug AS type, t.title, t.position,
+					(SELECT COUNT(*) FROM ${READY} AND i.type = t.slug) AS answers FROM types t
+			) WHERE answers > 0 ORDER BY position`,
 		),
 		DB.prepare(
-			`SELECT b.*, r.title, n.title AS next_title, n.id AS next_id,
-				(SELECT COUNT(*) FROM responses WHERE batch_id = b.id) AS people
-			FROM batches b JOIN rounds r ON r.id = b.round_id LEFT JOIN rounds n ON n.id = b.next_round_id
-			ORDER BY b.done_at IS NOT NULL, b.created_at DESC LIMIT 20`,
+			`SELECT b.*, t.title, COUNT(f.id) AS answers,
+				COUNT(DISTINCT COALESCE(f.person_id, -f.id)) AS people
+			FROM batches b JOIN types t ON t.slug = b.type LEFT JOIN feedback f ON f.batch_id = b.id
+			GROUP BY b.id ORDER BY b.done_at IS NOT NULL, b.created_at DESC LIMIT 20`,
 		),
 	]);
-	const rows = rowsOf<Waiting>(responses);
-	const waiting = rows.filter((row) => row.status === "waiting");
-	const approved = Map.groupBy(
-		rows.filter((row) => row.status === "approved"),
-		(row) => row.round_id,
-	);
-	const given = Map.groupBy(rowsOf<Given>(answers), (row) => row.response_id);
+	const held = await heldItems(DB);
+	const senders = [...Map.groupBy(rowsOf<Waiting>(waiting), (row) => row.sender).values()];
+	const ready = rowsOf<{ type: string; title: string; answers: number }>(approved);
 	const sent = rowsOf<BatchRow>(batches);
 	return c.html(
-		<Admin title={waiting.length ? `${waiting.length} waiting for you` : "Nothing is waiting"}>
-			{waiting.map((row) => (
-				<Response row={row} answers={given.get(row.id) ?? []} />
+		<Admin
+			title={
+				senders.length
+					? `${plural(senders.length, "person", "people")} waiting for you`
+					: "Nothing is waiting"
+			}
+		>
+			{senders.map((rows) => (
+				<Sender rows={rows as [Waiting, ...Waiting[]]} />
 			))}
-			{approved.size > 0 && <h2>Approved</h2>}
-			{[...approved].map(([roundId, list]) => (
-				<form method="post" action={`/rounds/${roundId}/send`} class="card row">
+			{held.length > 0 && (
+				<>
+					<h2>New versions only you can see</h2>
+					<div class="tiles">
+						{held.map((item) => (
+							<form method="post" action={`/works/${item.type}/${item.slug}/show`} class="tile">
+								<a href={`/works/${item.type}/${item.slug}`}>
+									<Cover src={coverOf(item.newest)} />
+									<strong>{item.title}</strong>
+									<small>{item.newest.changed}</small>
+								</a>
+								<input type="hidden" name="upto" value={String(item.newest.number)} />
+								<input type="hidden" name="back" value="/" />
+								<button type="submit" class="quiet">
+									Let people see it
+								</button>
+							</form>
+						))}
+					</div>
+				</>
+			)}
+			{ready.length > 0 && <h2>Approved</h2>}
+			{ready.map(({ type, title, answers }) => (
+				<form method="post" action={`/works/${type}/send`} class="card row">
 					<p>
-						<strong>{list[0]?.title}</strong>, {plural(list.length, "person", "people")}. Poppy gets
-						this 10 minutes after your last approval, once any earlier batch for this round is done.
+						<strong>{title}</strong>, {plural(answers, "answer")}. Poppy gets these 15 minutes after
+						the last approval, once any earlier feedback on this page is done.
 					</p>
 					<button type="submit" class="quiet">
 						Send now
@@ -285,51 +319,42 @@ admin.get("/", async (c) => {
 	);
 });
 
-admin.post("/responses/:id", async (c) => {
+admin.post("/feedback", async (c) => {
 	const { DB } = c.env;
-	const id = Number(c.req.param("id"));
 	const form = await c.req.formData();
 	const action = form.get("do");
-	const read = Number(form.get("read"));
-	// Rick decides about what was on the page. A guest can send something else in the meantime.
-	const same = "id = ? AND updated_at = ? AND status = 'waiting'";
-	const keep = JSON.stringify(form.getAll("keep").map(Number));
-	const writes =
-		action === "dismiss"
-			? []
-			: [
-					DB.prepare(
-						`UPDATE answers SET is_left_out = version_id NOT IN (SELECT value FROM json_each(?))
-						WHERE response_id = (SELECT id FROM responses WHERE ${same})`,
-					).bind(keep, id, read),
-				];
-	if (action === "trust") {
-		writes.push(
-			DB.prepare(
-				`UPDATE people SET is_trusted = 1 WHERE id =
-				(SELECT person_id FROM responses WHERE ${same} AND is_confirmed = 1)`,
-			).bind(id, read),
-		);
-	}
-	const isDismissed = action === "dismiss";
-	const results = await DB.batch([
-		...writes,
-		DB.prepare(
-			`UPDATE responses SET status = ?, approved_at = ?, owner_note = ? WHERE ${same}`,
-		).bind(
-			isDismissed ? "dismissed" : "approved",
-			isDismissed ? null : Date.now(),
-			isDismissed ? "" : String(form.get("note") ?? "").trim(),
-			id,
-			read,
-		),
-	]);
-	if (results.at(-1)?.meta.changes) return c.redirect("/", 303);
+	const keep = new Set(form.getAll("keep"));
+	const now = Date.now();
+	// Rick decides about what was on the page. A guest can change an answer in the meantime.
+	const choices = form.getAll("shown").map((shown) => {
+		const [id = "", read] = String(shown).split(":");
+		const isKept = action !== "dismiss" && keep.has(id);
+		return { id: Number(id), read: Number(read), status: isKept ? "approved" : "dismissed" };
+	});
+	const decided = JSON.stringify(choices);
+	const decide = DB.prepare(
+		`UPDATE feedback SET status = j.value ->> 'status',
+			approved_at = CASE j.value ->> 'status' WHEN 'approved' THEN ?2 END,
+			owner_note = CASE j.value ->> 'status' WHEN 'approved' THEN ?3 ELSE '' END
+		FROM json_each(?1) j WHERE feedback.id = j.value ->> 'id'
+		AND feedback.updated_at = j.value ->> 'read' AND feedback.status = 'waiting'`,
+	).bind(decided, now, String(form.get("note") ?? "").trim());
+	// Trust also approves what someone sends later, so Rick must have read all of this first.
+	const trust = DB.prepare(
+		`UPDATE people SET is_trusted = 1 WHERE id IN (SELECT person_id FROM feedback
+			WHERE is_confirmed = 1 AND id IN (SELECT value ->> 'id' FROM json_each(?1)))
+		AND NOT EXISTS (SELECT 1 FROM json_each(?1) j LEFT JOIN feedback f ON f.id = j.value ->> 'id'
+			AND f.updated_at = j.value ->> 'read' AND f.status = 'waiting' WHERE f.id IS NULL)`,
+	).bind(decided);
+	const saved = (await DB.batch(action === "trust" ? [trust, decide] : [decide])).at(-1);
+	const missed = choices.length - (saved?.meta.changes ?? 0);
+	if (missed === 0) return c.redirect("/", 303);
 	return c.html(
-		<Admin title="This feedback changed">
+		<Admin title={missed === choices.length ? "This feedback changed" : "Some of this changed"}>
 			<p>
-				It was changed, deleted or already handled after you opened the page. We didn't save your
-				choice.
+				{plural(missed, "answer")} changed or was already handled after you opened the page. We
+				didn't save your choice for {missed === 1 ? "that one" : "those"}
+				{action === "trust" && ", and we don't trust this person yet"}.
 			</p>
 			<p>
 				<a href="/">See what's waiting now</a>
@@ -339,178 +364,378 @@ admin.post("/responses/:id", async (c) => {
 	);
 });
 
-const WHO = {
-	private: "Only me",
-	invited: "People I invite",
-	public: "Anyone with the link",
-};
+/** How many more people like a version than don't. */
+const liking = (version: Version, votes: Vote[]) =>
+	votes.reduce((sum, { version_id, value }) => {
+		if (version_id !== version.id) return sum;
+		const tone = version.options.find((option) => option.value === value)?.tone;
+		return sum + (tone === "good" ? 1 : tone === "bad" ? -1 : 0);
+	}, 0);
 
-const findAny = (db: D1Database, id: string) =>
-	db.prepare("SELECT * FROM rounds WHERE id = ?").bind(id).first<RoundRow>();
-
-admin.get("/rounds", async (c) => {
-	const { results } = await c.env.DB.prepare(
-		`SELECT r.*, t.title AS type_title,
-			(SELECT COUNT(*) FROM responses WHERE round_id = r.id AND status <> 'dismissed') AS people
-		FROM rounds r JOIN types t ON t.slug = r.type ORDER BY t.title, r.made DESC, r.id DESC`,
-	).all<RoundRow & { type_title: string; people: number }>();
+admin.get("/works", async (c) => {
+	const { DB } = c.env;
+	const [types, counts] = await Promise.all([
+		typesOf(DB, OWNER),
+		DB.prepare("SELECT type, visibility, COUNT(*) AS n FROM items GROUP BY type, visibility").all<{
+			type: string;
+			visibility: keyof typeof WHO;
+			n: number;
+		}>(),
+	]);
 	return c.html(
-		<Admin title="Rounds">
-			{[...Map.groupBy(results, (round) => round.type_title)].map(([title, rounds]) => (
-				<section>
-					<h2>{title}</h2>
-					<ul class="list">
-						{rounds.map((round) => (
-							<li>
-								<a href={`/rounds/${round.id}`}>{round.title}</a>
-								<small>
-									{day(round.made)} · {WHO[round.visibility]}
-									{!round.is_open && " · Closed"} · {plural(round.people, "person", "people")}{" "}
-									answered
-								</small>
-							</li>
-						))}
-					</ul>
-				</section>
-			))}
+		<Admin title="All work">
+			<ul class="list">
+				{types.map(({ slug, title }) => (
+					<li>
+						<a href={`/works/${slug}`}>{title}</a>
+						<small>
+							{counts.results
+								.filter((row) => row.type === slug)
+								.map((row) => `${WHO[row.visibility]}: ${row.n}`)
+								.join(" · ")}
+						</small>
+					</li>
+				))}
+			</ul>
 		</Admin>,
 	);
 });
 
-type Vote = {
-	version_id: number;
-	value: string | null;
-	picks: string;
-	note: string;
-	name: string | null;
-	is_confirmed: number;
-};
+const ORDERS = { new: "Newest first", liked: "Most liked first", answers: "Most answers first" };
 
-const tally = (version: Version, votes: Vote[]) =>
-	version.options.map((option) => ({
-		...option,
-		count: votes.filter((vote) => vote.version_id === version.id && vote.value === option.value)
-			.length,
-	}));
+const Choose = ({
+	name,
+	label,
+	all,
+	values,
+	chosen,
+}: {
+	name: string;
+	label: string;
+	all?: string;
+	values: [string, string][];
+	chosen: string;
+}) => (
+	<label class="field">
+		{label}
+		<select name={name}>
+			{all && <option value="">{all}</option>}
+			{values.map(([value, text]) => (
+				<option value={value} selected={value === chosen}>
+					{text}
+				</option>
+			))}
+		</select>
+	</label>
+);
 
-/** How many more people like a version than don't. */
-const liking = (version: Version, votes: Vote[]) =>
-	tally(version, votes).reduce(
-		(sum, { tone, count }) => sum + (tone === "good" ? count : tone === "bad" ? -count : 0),
-		0,
+const unique = (values: (string | null)[]) =>
+	[...new Set(values.filter((value) => value !== null))]
+		.sort()
+		.map((v): [string, string] => [v, v]);
+
+admin.get("/works/:type", async (c) => {
+	const { DB, SITE_URL } = c.env;
+	const type = c.req.param("type");
+	const [types, items, votes, readers, emails] = await Promise.all([
+		typesOf(DB, OWNER),
+		itemsOf(DB, OWNER, type),
+		votesOn(DB, type, ["approved", "waiting"]),
+		countReaders(DB, type),
+		isOn(DB, "emails"),
+	]);
+	const about = types.find(({ slug }) => slug === type);
+	if (!about) return c.notFound();
+	const { kind = "", set = "", who = "", sort = "new" } = c.req.query();
+	const answersTo = Map.groupBy(votes, (vote) => vote.version_id);
+	const votesFor = (item: Item) => versionsOf(item).flatMap(({ id }) => answersTo.get(id) ?? []);
+	const shown = items.filter(
+		(item) =>
+			(!kind || item.kind === kind) &&
+			(!set || item.set === set) &&
+			(!who || item.visibility === who),
 	);
+	if (sort === "liked") {
+		shown.sort((a, b) => liking(b.newest, votes) - liking(a.newest, votes));
+	} else if (sort === "answers") {
+		shown.sort((a, b) => votesFor(b).length - votesFor(a).length);
+	}
+	const url = `${SITE_URL}/${type}`;
+	return c.html(
+		<Admin title={about.title}>
+			<p>
+				<a href={url}>{url}</a>
+			</p>
+			<form method="get" class="picker">
+				<Choose
+					name="kind"
+					label="Kind"
+					all="Every kind"
+					values={unique(items.map((item) => item.kind))}
+					chosen={kind}
+				/>
+				<Choose
+					name="set"
+					label="From"
+					all="Everywhere"
+					values={unique(items.map((item) => item.set))}
+					chosen={set}
+				/>
+				<Choose
+					name="who"
+					label="Who can see it"
+					all="Doesn't matter"
+					values={Object.entries(WHO)}
+					chosen={who}
+				/>
+				<Choose name="sort" label="Sort" values={Object.entries(ORDERS)} chosen={sort} />
+				<button type="submit" class="quiet">
+					Show
+				</button>
+			</form>
+			<form method="post" action={`/works/${type}/visibility`}>
+				<input type="hidden" name="back" value={new URL(c.req.url).search} />
+				<div class="card row choose">
+					<label class="choice">
+						<input type="checkbox" data-all /> Pick all {shown.length}
+					</label>
+					<strong>
+						Let these be seen by <span data-count />
+					</strong>
+					{Object.entries(WHO).map(([value, label]) => (
+						<button type="submit" name="visibility" value={value} class="quiet">
+							{label}
+						</button>
+					))}
+				</div>
+				{shown.length === 0 && <p>Nothing matches.</p>}
+				<div class="tiles">
+					{shown.map((item) => (
+						<div class="tile">
+							<input
+								type="checkbox"
+								name="item"
+								value={item.slug}
+								aria-label={`Pick ${item.title}`}
+							/>
+							<a href={`/works/${type}/${item.slug}`}>
+								<Cover src={coverOf(item.newest)} />
+								<strong>{item.title}</strong>
+								<small>
+									{WHO[item.visibility]}
+									{votesFor(item).length > 0 && ` · ${plural(votesFor(item).length, "answer")}`}
+									{item.older.length > 0 && ` · ${item.older.length + 1} versions`}
+								</small>
+							</a>
+						</div>
+					))}
+				</div>
+			</form>
+			{emails && readers > 0 && (
+				<form method="post" action={`/works/${type}/announce`} class="card stack">
+					<h2>Tell people there's something new</h2>
+					<Preview mail={newsMail(about.title, about.description, url)} />
+					<button type="submit">Email {plural(readers, "person", "people")}</button>
+				</form>
+			)}
+			<script src="/admin.js" defer />
+		</Admin>,
+	);
+});
+
+admin.post("/works/:type/visibility", async (c) => {
+	const type = c.req.param("type");
+	const form = await c.req.formData();
+	const visibility = String(form.get("visibility"));
+	if (!isVisibility(visibility)) return c.text("Pick who can see it.", 400);
+	const slugs = form.getAll("item").map(String);
+	await c.env.DB.prepare(
+		`UPDATE items SET visibility = ? WHERE type = ? AND slug IN (SELECT value FROM json_each(?))`,
+	)
+		.bind(visibility, type, JSON.stringify(slugs))
+		.run();
+	await dropAnnouncements(c.env.DB, type);
+	const back = String(form.get("back") ?? "");
+	return c.redirect(`/works/${type}${/^[?/]/.test(back) ? back : ""}`, 303);
+});
+
+admin.post("/works/:type/announce", async (c) => {
+	const type = c.req.param("type");
+	if (await isOn(c.env.DB, "emails")) await announce(c.env.DB, type);
+	return c.redirect(`/works/${type}`, 303);
+});
+
+admin.post("/works/:type/send", async (c) => {
+	await makeBatches(c.env.DB, c.req.param("type"));
+	c.executionCtx.waitUntil(deliverBatches(c.env));
+	return c.redirect("/", 303);
+});
 
 const VersionResult = ({
+	item,
 	version,
-	design,
 	votes,
 }: {
+	item: Item;
 	version: Version;
-	design: Design;
 	votes: Vote[];
 }) => {
 	const mine = votes.filter((vote) => vote.version_id === version.id);
-	const words = mine.filter((vote) => vote.note || vote.picks !== "[]");
 	return (
-		<div class="stack">
-			{design.older.length > 0 && <strong>{versionName(version, design)}</strong>}
-			{version.changed && (
+		<div class="card result">
+			<Cover src={coverOf(version)} />
+			<div class="stack">
+				<h3>{versionName(item, version) || "What people say"}</h3>
 				<small>
-					Changed: {version.changed} Why: {version.why}
+					Made {day(version.made)}
+					{version.isHeld && " · Only you can see this version"}
 				</small>
-			)}
-			<div class="row">
-				{tally(version, votes).map(({ label, tone, count }) => (
-					<span class={`mark ${count ? tone : ""}`}>
-						{label}: {count}
-					</span>
-				))}
-			</div>
-			{words.length > 0 && (
-				<details>
-					<summary>{plural(words.length, "comment")}</summary>
-					{words.map((vote) => {
-						const picks = JSON.parse(vote.picks) as string[];
+				{version.changed && (
+					<p>
+						Changed: {version.changed} Why: {version.why}
+					</p>
+				)}
+				<div class="row">
+					{version.options.map(({ value, label, tone }) => {
+						const count = mine.filter((vote) => vote.value === value).length;
 						return (
-							<p>
-								<strong>{vote.name ?? "Someone"}</strong>
-								{!vote.is_confirmed && " (not confirmed)"}: {vote.note}
-								{picks.length > 0 && ` Favorites: ${picks.join(", ")}`}
-							</p>
+							<span class={`mark ${count ? tone : ""}`}>
+								{label}: {count}
+							</span>
 						);
 					})}
-				</details>
-			)}
+				</div>
+				{mine.map((vote) => (
+					<div class="stack said">
+						<strong>
+							{vote.is_owner ? "You" : (vote.name ?? "Someone")}
+							{!vote.is_confirmed && " (not confirmed)"}
+						</strong>
+						<Said vote={vote} options={version.options} />
+					</div>
+				))}
+			</div>
 		</div>
 	);
 };
 
-admin.get("/rounds/:id", async (c) => {
-	const { DB, SITE_URL } = c.env;
-	const round = await findAny(DB, c.req.param("id"));
-	if (!round) return c.notFound();
-	const [{ here, moved }, votes, invites, readers, emails] = await Promise.all([
-		designsOfRound(DB, OWNER, round),
-		DB.prepare(latestAnswers("approved", "waiting")).all<Vote>(),
-		DB.prepare(
-			`SELECT p.name, p.email FROM invites i JOIN people p ON p.id = i.person_id
-			WHERE i.round_id = ? ORDER BY p.name`,
-		)
-			.bind(round.id)
-			.all<{ name: string; email: string | null }>(),
-		countReaders(DB, round.id),
-		isOn(DB, "emails"),
+admin.get("/works/:type/:slug", async (c) => {
+	const { type, slug } = c.req.param();
+	const [[item], votes] = await Promise.all([
+		itemsOf(c.env.DB, OWNER, type, slug),
+		votesOn(c.env.DB, type, ["approved", "waiting"]),
 	]);
-	const url = `${SITE_URL}/${round.type}/${round.slug}/`;
-	// A guest who can't open a newer round still finds its designs here, so those count too.
-	const older = [
-		...here.map((design) => design.current),
-		...moved.map(({ version }) => version),
-	].filter((version) => version.number > 1).length;
-	const best = here.toSorted(
-		(a, b) => liking(b.current, votes.results) - liking(a.current, votes.results),
-	);
+	if (!item) return c.notFound();
+	const url = `${c.env.SITE_URL}/${type}/${slug}`;
 	return c.html(
-		<Admin title={round.title}>
+		<Admin title={item.title}>
 			<p>
-				<a href={url}>{url}</a>
+				<a href={`/works/${type}`}>Back to the list</a> · <a href={url}>{url}</a>
 			</p>
-			<form method="post" action={`/rounds/${round.id}`} class="card stack">
+			<form method="post" action={`/works/${type}/visibility`} class="card stack">
+				<input type="hidden" name="item" value={slug} />
+				<input type="hidden" name="back" value={`/${slug}`} />
 				<fieldset>
-					<legend>Who can open it</legend>
+					<legend>Who can see it</legend>
 					{Object.entries(WHO).map(([value, label]) => (
 						<label class="choice">
 							<input
 								type="radio"
 								name="visibility"
 								value={value}
-								checked={round.visibility === value}
+								checked={item.visibility === value}
 							/>
 							{label}
 						</label>
 					))}
 				</fieldset>
-				<label class="choice">
-					<input type="checkbox" name="open" checked={round.is_open === 1} />
-					People can send feedback
-				</label>
-				{older > 0 && (
-					<small>
-						People who can open this round also see the earlier versions of{" "}
-						{plural(older, "design")}, even from a round set to “Only me”.
-					</small>
+				{item.older.length > 0 && (
+					<small>This includes its {plural(item.older.length, "older version")}.</small>
 				)}
-				<small>
-					Guests can also read <a href={`${SITE_URL}/privacy`}>what we do with their feedback</a>.
-					It's hidden while every round is set to “Only me” and emails are off.
-				</small>
 				<button type="submit">Save</button>
 			</form>
-			<form method="post" action={`/rounds/${round.id}/invite`} class="card stack">
+			{item.visibility !== "private" && versionsOf(item).some(({ isHeld }) => isHeld) && (
+				<form method="post" action={`/works/${type}/${slug}/show`} class="card row">
+					<p>People can't see the newest version yet.</p>
+					<input type="hidden" name="upto" value={String(item.newest.number)} />
+					<button type="submit">Let people see it</button>
+				</form>
+			)}
+			{item.ownerNote && (
+				<div class="card stack">
+					<h2>Notes only you see</h2>
+					<p>{item.ownerNote}</p>
+				</div>
+			)}
+			{versionsOf(item).map((version) => (
+				<VersionResult item={item} version={version} votes={votes} />
+			))}
+		</Admin>,
+	);
+});
+
+/** Shows people the versions Rick was looking at, and none that came later. */
+admin.post("/works/:type/:slug/show", async (c) => {
+	const { type, slug } = c.req.param();
+	const form = await c.req.formData();
+	await c.env.DB.prepare(
+		`UPDATE versions SET is_held = 0 WHERE number <= ?
+		AND item_id = (SELECT id FROM items WHERE type = ? AND slug = ?)`,
+	)
+		.bind(Number(form.get("upto")), type, slug)
+		.run();
+	return c.redirect(form.get("back") === "/" ? "/" : `/works/${type}/${slug}`, 303);
+});
+
+const describe = (person: Person) =>
+	[
+		person.email ?? "No email address",
+		person.email && !person.email_confirmed_at && "not confirmed",
+		person.is_invited === 1 && "invited",
+		person.updates_at && "gets update emails",
+	]
+		.filter(Boolean)
+		.join(", ");
+
+const PersonRow = ({ person, answers }: { person: Person; answers: number }) => (
+	<form method="post" action={`/people/${person.id}`} class="card row">
+		<span class="stack">
+			<strong>{person.name}</strong>
+			<small>
+				{describe(person)} · {plural(answers, "answer")}
+			</small>
+		</span>
+		{person.is_invited === 1 && (
+			<button type="submit" name="do" value="uninvite" class="quiet">
+				Take back the invitation
+			</button>
+		)}
+		<button type="submit" name="do" value={person.is_trusted ? "untrust" : "trust"} class="quiet">
+			{person.is_trusted ? "Stop trusting" : "Trust"}
+		</button>
+		<button type="submit" name="do" value={person.is_blocked ? "unblock" : "block"} class="quiet">
+			{person.is_blocked ? "Unblock" : "Block"}
+		</button>
+		<a class="danger" href={`/people/${person.id}/delete`}>
+			Delete
+		</a>
+	</form>
+);
+
+admin.get("/people", async (c) => {
+	const { results } = await c.env.DB.prepare(
+		`SELECT p.*, (SELECT COUNT(*) FROM feedback WHERE person_id = p.id) AS answers
+		FROM people p WHERE is_owner = 0 ORDER BY is_trusted DESC, name`,
+	).all<Person & { answers: number }>();
+	const emails = await isOn(c.env.DB, "emails");
+	const groups = Map.groupBy(results, (person) => person.is_trusted === 1);
+	return c.html(
+		<Admin title="People">
+			<form method="post" action="/people/invite" class="card stack">
 				<h2>Invite someone</h2>
 				<p>
-					You get a personal link to send yourself. It opens this round without a password. Invite
-					only {FOR_WHOM}.
+					You get a personal link to send yourself. It opens everything set to “{WHO.invited}”,
+					without a password. Invite only {FOR_WHOM}.
 				</p>
 				<label class="stack">
 					Name
@@ -527,175 +752,7 @@ admin.get("/rounds/:id", async (c) => {
 					</label>
 				)}
 				<button type="submit">Make the link</button>
-				{invites.results.length > 0 && (
-					<p>
-						Invited: {invites.results.map((person) => person.name).join(", ")}
-						{round.visibility === "private" &&
-							". They can't open it until you choose “People I invite”"}
-					</p>
-				)}
 			</form>
-			{emails && readers > 0 && (
-				<form method="post" action={`/rounds/${round.id}/announce`} class="card stack">
-					<h2>Tell people it's here</h2>
-					<Preview mail={newRoundMail(round.title, round.description, url)} />
-					<button type="submit">Email {plural(readers, "person", "people")}</button>
-				</form>
-			)}
-			<h2>Answers, most liked first</h2>
-			{best.map((design) => (
-				<div class="card result">
-					{picture(design.current)}
-					<div class="stack">
-						<h3>{design.current.label}</h3>
-						{[design.current, ...design.older].map((version) => (
-							<VersionResult version={version} design={design} votes={votes.results} />
-						))}
-					</div>
-				</div>
-			))}
-			{moved.length > 0 && (
-				<>
-					<h2>Moved to a newer round</h2>
-					<ul class="list">
-						{moved.map(({ to }) => (
-							<li>
-								<a href={`/rounds/${to.round_id}`}>{to.label}</a>
-								<small>{to.round_title}</small>
-							</li>
-						))}
-					</ul>
-				</>
-			)}
-		</Admin>,
-	);
-});
-
-admin.post("/rounds/:id", async (c) => {
-	const form = await c.req.formData();
-	const visibility = String(form.get("visibility"));
-	if (!Object.hasOwn(WHO, visibility)) return c.text("Pick who can open it.", 400);
-	const { DB } = c.env;
-	const id = c.req.param("id");
-	const isOpen = form.has("open");
-	const writes = [
-		DB.prepare("UPDATE rounds SET visibility = ?, is_open = ? WHERE id = ?").bind(
-			visibility,
-			Number(isOpen),
-			id,
-		),
-	];
-	if (visibility === "private" || !isOpen) {
-		// Emails that haven't gone out yet would lead to a page nobody can use.
-		writes.push(
-			DB.prepare("DELETE FROM announcements WHERE round_id = ? AND sent_at IS NULL").bind(id),
-		);
-	}
-	await DB.batch(writes);
-	return c.redirect(`/rounds/${id}`, 303);
-});
-
-admin.post("/rounds/:id/invite", async (c) => {
-	const { DB, SITE_URL } = c.env;
-	const round = await findAny(DB, c.req.param("id"));
-	if (!round) return c.notFound();
-	const form = await c.req.formData();
-	const name = String(form.get("name") ?? "").trim();
-	const email = String(form.get("email") ?? "")
-		.trim()
-		.toLowerCase();
-	if (!name) return c.text("Add a name.", 400);
-	const person = await findOrAddPerson(DB, email || null, name);
-	await DB.prepare(
-		"INSERT INTO invites (round_id, person_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-	)
-		.bind(round.id, person.id, Date.now())
-		.run();
-	const url = await makeLink(c.env, "invite", person.id, `/${round.type}/${round.slug}/`);
-	const isRefused = email !== "" && (await refusesInvites(DB, email));
-	const isSent = form.has("send") && email !== "" && !isRefused && (await isOn(DB, "emails"));
-	if (isSent) await sendMail(c.env, { ...person, email }, inviteMail(round.title, url));
-	return c.html(
-		<Admin title={`A link for ${name}`}>
-			<div class="card stack">
-				<label class="stack">
-					Send this to {name}. It works for 60 days and is only for them.
-					<input value={url} readonly data-copy />
-				</label>
-				<button type="button" data-copy-button>
-					Copy
-				</button>
-				{isSent && <p>We emailed it to {email} too.</p>}
-				{isRefused && (
-					<p>
-						They asked us to stop invitations. Don't send this link unless they specifically ask for
-						another one.
-					</p>
-				)}
-				{round.visibility === "private" && (
-					<p>
-						It won't open yet. This round is set to “Only me”.{" "}
-						<a href={`/rounds/${round.id}`}>Change that</a>
-					</p>
-				)}
-			</div>
-			<p>
-				<a href={`/rounds/${round.id}`}>Back to {round.title}</a> · <a href={SITE_URL}>The site</a>
-			</p>
-			<script src="/copy.js" defer />
-		</Admin>,
-	);
-});
-
-admin.post("/rounds/:id/announce", async (c) => {
-	const id = c.req.param("id");
-	if (await isOn(c.env.DB, "emails")) await announce(c.env.DB, Number(id));
-	return c.redirect(`/rounds/${id}`, 303);
-});
-
-admin.post("/rounds/:id/send", async (c) => {
-	await makeBatches(c.env.DB, Number(c.req.param("id")));
-	c.executionCtx.waitUntil(deliverBatches(c.env));
-	return c.redirect("/", 303);
-});
-
-const describe = (person: Person) =>
-	[
-		person.email ?? "No email address",
-		person.email && !person.email_confirmed_at && "not confirmed",
-		person.updates_at && "gets update emails",
-	]
-		.filter(Boolean)
-		.join(", ");
-
-const PersonRow = ({ person, answers }: { person: Person; answers: number }) => (
-	<form method="post" action={`/people/${person.id}`} class="card row">
-		<span class="stack">
-			<strong>{person.name}</strong>
-			<small>
-				{describe(person)} · {plural(answers, "round")} answered
-			</small>
-		</span>
-		<button type="submit" name="do" value={person.is_trusted ? "untrust" : "trust"} class="quiet">
-			{person.is_trusted ? "Stop trusting" : "Trust"}
-		</button>
-		<button type="submit" name="do" value={person.is_blocked ? "unblock" : "block"} class="quiet">
-			{person.is_blocked ? "Unblock" : "Block"}
-		</button>
-		<a class="danger" href={`/people/${person.id}/delete`}>
-			Delete
-		</a>
-	</form>
-);
-
-admin.get("/people", async (c) => {
-	const { results } = await c.env.DB.prepare(
-		`SELECT p.*, (SELECT COUNT(*) FROM responses WHERE person_id = p.id) AS answers
-		FROM people p WHERE is_owner = 0 ORDER BY is_trusted DESC, name`,
-	).all<Person & { answers: number }>();
-	const groups = Map.groupBy(results, (person) => person.is_trusted === 1);
-	return c.html(
-		<Admin title="People">
 			<p>
 				Poppy starts on a trusted person's feedback without waiting for you, once they have
 				confirmed their address or opened a link you sent them.
@@ -738,6 +795,55 @@ admin.post("/people", async (c) => {
 	return c.redirect("/people", 303);
 });
 
+admin.post("/people/invite", async (c) => {
+	const { DB } = c.env;
+	const form = await c.req.formData();
+	const name = String(form.get("name") ?? "").trim();
+	const email = String(form.get("email") ?? "")
+		.trim()
+		.toLowerCase();
+	if (!name) return c.text("Add a name.", 400);
+	const person = await findOrAddPerson(DB, email || null, name);
+	await DB.prepare("UPDATE people SET is_invited = 1 WHERE id = ?").bind(person.id).run();
+	const url = await makeLink(c.env, "invite", person.id, "/");
+	const isRefused = email !== "" && (await refusesInvites(DB, email));
+	const isSent = form.has("send") && email !== "" && !isRefused && (await isOn(DB, "emails"));
+	if (isSent) await sendMail(c.env, { ...person, email }, inviteMail(url));
+	const open = await DB.prepare(
+		"SELECT 1 FROM items WHERE visibility <> 'private' LIMIT 1",
+	).first();
+	return c.html(
+		<Admin title={`A link for ${name}`}>
+			<div class="card stack">
+				<label class="stack">
+					Send this to {name}. It works for 60 days and is only for them.
+					<input value={url} readonly data-copy />
+				</label>
+				<button type="button" data-copy-button>
+					Copy
+				</button>
+				{isSent && <p>We emailed it to {email} too.</p>}
+				{isRefused && (
+					<p>
+						They asked us to stop invitations. Don't send this link unless they specifically ask for
+						another one.
+					</p>
+				)}
+				{!open && (
+					<p>
+						They won't see anything yet. Everything is set to “{WHO.private}”.{" "}
+						<a href="/works">Change that</a>
+					</p>
+				)}
+			</div>
+			<p>
+				<a href="/people">Back to people</a>
+			</p>
+			<script src="/copy.js" defer />
+		</Admin>,
+	);
+});
+
 admin.get("/people/:id/delete", async (c) => {
 	const person = await c.env.DB.prepare("SELECT * FROM people WHERE id = ? AND is_owner = 0")
 		.bind(c.req.param("id"))
@@ -761,7 +867,8 @@ admin.get("/people/:id/delete", async (c) => {
 const CHANGES: Record<string, string> = {
 	trust: "is_trusted = 1",
 	untrust: "is_trusted = 0",
-	block: "is_blocked = 1, is_trusted = 0, updates_at = NULL",
+	uninvite: "is_invited = 0",
+	block: "is_blocked = 1, is_trusted = 0, is_invited = 0, updates_at = NULL",
 	unblock: "is_blocked = 0",
 };
 
@@ -807,19 +914,15 @@ admin.get("/settings", async (c) => {
 				</button>
 			</form>
 			<h2>When someone sends feedback</h2>
-			<Preview mail={confirmMail("Designs for your home, your desk and you", url, true)} />
+			<Preview mail={confirmMail(url, true)} />
 			<h2>When someone asks to sign in</h2>
 			<Preview mail={signInMail(url)} />
 			<h2>When you invite someone</h2>
-			<Preview mail={inviteMail("Designs for your home, your desk and you", url)} />
-			<h2>When you tell people about a new round</h2>
+			<Preview mail={inviteMail(url)} />
+			<h2>When you tell people about something new</h2>
 			<p>Only people who asked for these get them. Each one has a link that stops them.</p>
 			<Preview
-				mail={newRoundMail(
-					"Designs for your home, your desk and you",
-					"Shirts, hats, mugs and desk mats.",
-					url,
-				)}
+				mail={newsMail("Merch", "Shirts, hats, mugs, desk mats and more.", `${url}/merch`)}
 			/>
 		</Admin>,
 	);

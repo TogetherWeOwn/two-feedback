@@ -16,6 +16,8 @@ export type Person = {
 	is_owner: number;
 	is_trusted: number;
 	is_blocked: number;
+	is_invited: number;
+	agreed_at: number | null;
 };
 
 /** The rows of one statement in a D1 batch. */
@@ -133,19 +135,19 @@ export async function makeLink(
 	kind: keyof typeof LINK_LIFE,
 	personId: number,
 	path: string,
-	asked: { responseId: number; wantsUpdates: boolean } | null = null,
+	asked: { session: string; wantsUpdates: boolean } | null = null,
 ) {
 	const token = newToken();
 	const now = Date.now();
 	await env.DB.prepare(
-		`INSERT INTO links (hash, kind, person_id, response_id, wants_updates, path, created_at, expires_at)
+		`INSERT INTO links (hash, kind, person_id, session, wants_updates, path, created_at, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 	)
 		.bind(
 			await sha256(token),
 			kind,
 			personId,
-			asked?.responseId ?? null,
+			asked?.session ?? null,
 			Number(asked?.wantsUpdates ?? false),
 			path,
 			now,

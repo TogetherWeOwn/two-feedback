@@ -14,9 +14,9 @@ export type Mail = {
 const FROM = { email: "feedback@two.gg", name: "Together We Own" };
 export const STOP = "Stop emails from TWO Feedback";
 
-export const confirmMail = (round: string, url: string, wantsUpdates: boolean): Mail => ({
-	subject: `Confirm your feedback on ${round}`,
-	text: `Thanks for looking at ${round}. Press the button so we know this address is yours.${
+export const confirmMail = (url: string, wantsUpdates: boolean): Mail => ({
+	subject: "Confirm your feedback",
+	text: `Thanks for telling us what you think. Press the button so we know this address is yours.${
 		wantsUpdates
 			? " You also asked for an email when there is something new to look at. Confirming turns that on."
 			: ""
@@ -34,19 +34,19 @@ export const signInMail = (url: string): Mail => ({
 	canStop: false,
 });
 
-export const inviteMail = (round: string, url: string): Mail => ({
-	subject: `What do you think of ${round}?`,
-	text: `Rick at Together We Own invited you to look at ${round} and say what you like and what you don't. It works on a phone, and you can stop whenever you want.`,
+export const inviteMail = (url: string): Mail => ({
+	subject: "What do you think of what we're making?",
+	text: "Rick at Together We Own invited you to look at the shirts, art and games we're making and say what you like and what you don't. It works on a phone, and you can stop whenever you want.",
 	button: { label: "Take a look", url },
 	after: `Rick gave us your address for this invitation. It's up to you whether you take part, and it's for ${FOR_WHOM}. The link works for 60 days and is only for you, so please don't pass it on.`,
 	canStop: true,
 });
 
-export const newRoundMail = (round: string, description: string, url: string): Mail => ({
-	subject: `New to look at: ${round}`,
-	text: `${description} Tell us what you like and what you don't.`,
+export const newsMail = (title: string, description: string, url: string): Mail => ({
+	subject: `New to look at: ${title}`,
+	text: `There's something new on this page. ${description}`,
 	button: { label: "Take a look", url },
-	after: "You get this email because you asked to hear about new rounds.",
+	after: "You get this email because you asked to hear when there's something new.",
 	canStop: true,
 });
 

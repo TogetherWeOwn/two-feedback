@@ -1,6 +1,33 @@
 import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
-import { hashOf, mediaPath, sendFile } from "./files.ts";
+import {
+	answersOf,
+	confirmFeedback,
+	countAnswered,
+	type Details,
+	deletePerson,
+	deleteSession,
+	isMine,
+	MINE,
+	matchAnswers,
+	type Sender,
+	Submission,
+	saveAnswers,
+	senderOf,
+} from "./feedback.ts";
+import { sendMedia } from "./files.ts";
+import {
+	coverOf,
+	type Item,
+	itemsOf,
+	mayOpen,
+	mediaOf,
+	type TypeRow,
+	typesOf,
+	type Version,
+	versionName,
+	versionsOf,
+} from "./items.ts";
 import { day, FOR_WHOM, Page, plural } from "./layout.tsx";
 import { confirmMail, STOP, sendMail, signInMail } from "./mail.tsx";
 import {
@@ -16,26 +43,6 @@ import {
 	type Viewer,
 	viewerOf,
 } from "./people.ts";
-import {
-	answersOf,
-	confirmResponses,
-	deletePerson,
-	deleteSession,
-	readAnswers,
-	Submission,
-	saveResponse,
-} from "./responses.ts";
-import {
-	type Design,
-	designsOfRound,
-	designsOfType,
-	findRound,
-	type RoundRow,
-	roundsFor,
-	typesBySlug,
-	type Version,
-	versionName,
-} from "./rounds.ts";
 
 type App = { Bindings: Env };
 type C = Context<App>;
@@ -47,12 +54,19 @@ site.use((c, next) =>
 	c.req.path.startsWith("/stop/") ? next() : csrf({ origin: c.env.SITE_URL })(c, next),
 );
 
-const Nav = () => (
+const Nav = ({ types = [], here }: { types?: TypeRow[]; here?: string }) => (
 	<>
 		<a class="brand" href="/">
 			TWO Feedback
 		</a>
-		<a href="/you">Your feedback</a>
+		<nav aria-label="Pages">
+			{types.map(({ slug, title }) => (
+				<a href={`/${slug}`} aria-current={slug === here ? "page" : undefined}>
+					{title}
+				</a>
+			))}
+			<a href="/you">Your feedback</a>
+		</nav>
 	</>
 );
 
@@ -67,81 +81,79 @@ const SignIn = ({ emails }: { emails: boolean }) =>
 		<p>Were you invited? Open the link you were sent.</p>
 	);
 
-const thumb = (version: Version) =>
-	version.image ? `/${version.round_slug}/${version.image}` : null;
-
-const DesignLink = ({ type, design }: { type: string; design: Design }) => {
-	const { current, older } = design;
-	const image = thumb(current);
-	return (
-		<a class="tile" href={`/${type}/${current.round_slug}/#q=${current.key}`}>
-			{image ? (
-				<img src={`/${type}${image}`} alt="" loading="lazy" />
-			) : (
-				<span class="blank" aria-hidden="true" />
-			)}
-			<span>{current.label}</span>
-			{older.length > 0 && <small>{plural(older.length + 1, "version")}</small>}
-		</a>
+/** One picture for each type: the newest thing in it that this viewer may open. */
+async function coversOf(c: C, viewer: Viewer) {
+	const { results } = await c.env.DB.prepare(
+		`SELECT type, slug FROM (
+			SELECT i.type, i.slug, ROW_NUMBER() OVER (PARTITION BY i.type ORDER BY v.made DESC, i.title) AS nth
+			FROM items i JOIN versions v ON v.item_id = i.id
+			WHERE i.visibility IN (SELECT value FROM json_each(?)) AND i.kind <> 'Sketch'
+		) WHERE nth = 1`,
+	)
+		.bind(mayOpen(viewer))
+		.all<{ type: string; slug: string }>();
+	const covers = await Promise.all(
+		results.map(async ({ type, slug }) => {
+			const [item] = await itemsOf(c.env.DB, viewer, type, slug);
+			return [type, item ? coverOf(item.newest) : null] as const;
+		}),
 	);
-};
+	return new Map(covers);
+}
 
-const RoundLink = ({ round, designs }: { round: RoundRow; designs: number }) => (
-	<a class="round" href={`/${round.type}/${round.slug}/`}>
-		<img src={`/${round.type}/${round.slug}/${round.cover}`} alt="" loading="lazy" />
-		<span class="stack">
-			<strong>{round.title}</strong>
-			<span>{round.description}</span>
-			<small>
-				{day(round.made)} · {plural(designs, "design")}
-				{round.visibility === "private" && " · Only you can see this"}
-				{round.visibility === "invited" && " · Invited people only"}
-				{!round.is_open && " · Closed"}
-			</small>
-		</span>
-	</a>
-);
+/** The privacy page becomes public when Rick opens the first item or turns emails on, never before. */
+async function showsPrivacy(db: D1Database, { session }: Viewer) {
+	if (session) return true;
+	const open = await db
+		.prepare("SELECT 1 FROM items WHERE visibility <> 'private' LIMIT 1")
+		.first();
+	return open !== null || isOn(db, "emails");
+}
 
 site.get("/", async (c) => {
 	const viewer = await viewerOf(c);
-	const [rounds, types, emails] = await Promise.all([
-		roundsFor(c.env.DB, viewer),
-		typesBySlug(c.env.DB),
+	const [types, counts, covers, emails, hasPrivacy] = await Promise.all([
+		typesOf(c.env.DB, viewer),
+		countAnswered(c.env.DB, viewer, mayOpen(viewer)),
+		coversOf(c, viewer),
 		isOn(c.env.DB, "emails"),
+		showsPrivacy(c.env.DB, viewer),
 	]);
-	const kinds = [...new Set(rounds.map((round) => round.type))];
 	return c.html(
-		<Page title="TWO Feedback" nav={<Nav />}>
+		<Page title="TWO Feedback" nav={<Nav types={types} />}>
 			<h1>Tell us what's good.</h1>
 			<p class="lead">
 				We make shirts, art and games. Tap what you like, skip what you don't, and say why if you
 				feel like it.
 			</p>
-			{kinds.length === 0 && (
+			{types.length === 0 && (
 				<>
 					<p>Nothing is open to everyone right now.</p>
 					<SignIn emails={emails} />
 				</>
 			)}
-			<div class="rounds">
-				{kinds.map((slug) => {
-					const mine = rounds.filter((round) => round.type === slug);
-					const [newest] = mine;
+			<div class="types">
+				{types.map(({ slug, title, description }) => {
+					const { items = 0, answered = 0 } = counts.get(slug) ?? {};
+					const cover = covers.get(slug);
 					return (
-						<a class="round" href={`/${slug}/`}>
-							{newest && (
-								<img src={`/${slug}/${newest.slug}/${newest.cover}`} alt="" loading="lazy" />
-							)}
+						<a class="type" href={`/${slug}`}>
+							{cover ? <img src={cover} alt="" /> : <span class="blank" aria-hidden="true" />}
 							<span class="stack">
-								<strong>{types.get(slug)?.title}</strong>
-								<span>{types.get(slug)?.description}</span>
-								{newest && <small>Newest {day(newest.made)}</small>}
+								<strong>{title}</strong>
+								<span>{description}</span>
+								<small>
+									{answered === 0 && plural(items, "thing")}
+									{answered > 0 && answered < items && `${items - answered} of ${items} left`}
+									{answered > 0 && answered === items && `All ${items} answered`}
+								</small>
+								{answered > 0 && <progress max={items} value={answered} aria-hidden="true" />}
 							</span>
 						</a>
 					);
 				})}
 			</div>
-			{(kinds.length > 0 || viewer.session) && (
+			{hasPrivacy && (
 				<p>
 					For {FOR_WHOM}. <a href="/privacy">What we do with your feedback</a>
 				</p>
@@ -150,13 +162,8 @@ site.get("/", async (c) => {
 	);
 });
 
-// This page becomes public when Rick opens the first round or turns emails on, never before.
 site.get("/privacy", async (c) => {
-	const { session } = await viewerOf(c);
-	const open = await c.env.DB.prepare(
-		"SELECT 1 FROM rounds WHERE visibility <> 'private' LIMIT 1",
-	).first();
-	if (!session && !open && !(await isOn(c.env.DB, "emails"))) return c.notFound();
+	if (!(await showsPrivacy(c.env.DB, await viewerOf(c)))) return c.notFound();
 	return c.html(
 		<Page title="What we do with your feedback" nav={<Nav />}>
 			<h1>What we do with your feedback</h1>
@@ -170,8 +177,8 @@ site.get("/privacy", async (c) => {
 					Your name or nickname, your email address if you give it, your answers and your notes.
 				</li>
 				<li>
-					When you sent them, which rounds you were invited to, which emails you asked for, and any
-					note Rick adds.
+					When you sent them, whether Rick invited you, which emails you asked for, and any note
+					Rick adds.
 				</li>
 				<li>If Rick invited you, Rick gave us your name, and maybe your email address.</li>
 			</ul>
@@ -190,8 +197,10 @@ site.get("/privacy", async (c) => {
 					<a href="https://www.anthropic.com/legal/privacy">Anthropic's privacy policy</a>.
 				</li>
 				<li>
-					Cloudflare hosts this site, sends its emails and checks that you're a person. It sees your
-					IP address to do that. We don't save your IP address.
+					Cloudflare hosts this site, sends its emails and checks for automated submissions. It
+					processes your IP address and information about your browser to do this and to improve its
+					checks. We also use your IP address to limit repeated requests. We don't store it in our
+					feedback database.
 				</li>
 				<li>We don't sell any of this, and we don't show your feedback to other guests.</li>
 			</ul>
@@ -201,24 +210,24 @@ site.get("/privacy", async (c) => {
 					We may email you to confirm your address, to send a link you asked for, or because Rick
 					invited you.
 				</li>
-				<li>We email you about new rounds only if you ask and confirm your address.</li>
+				<li>We email you about new things only if you ask and confirm your address.</li>
 				<li>
-					Every invitation and new-round email has a link that stops both. If you use it, we keep a
-					coded copy of your address, even after you delete your feedback, only so we don't invite
-					you again. We also keep that coded copy for 60 days after each of these emails, so the
-					link still works if you delete your feedback first.
+					Every invitation and every email about new things has a link that stops both. If you use
+					it, we keep a coded copy of your address, even after you delete your feedback, only so we
+					don't invite you again. We also keep that coded copy for 60 days after each of these
+					emails, so the link still works if you delete your feedback first.
 				</li>
 			</ul>
 			<h2>How long we keep it</h2>
 			<ul>
 				<li>
-					If you don't confirm your address, we delete your name and address 30 days after your last
-					feedback and keep your answers without them. This doesn't apply if Rick invited you or
-					chose to trust you.
+					If your email address is unconfirmed, we delete your name and address after 30 days
+					without new feedback or an invitation. We keep your answers separately. This doesn't apply
+					while you're invited or Rick trusts your feedback.
 				</li>
 				<li>
-					We delete your feedback two years after you sent it. We delete your name and address two
-					years after your last feedback or invitation.
+					We delete each answer two years after you last changed it. We delete your name and address
+					two years after your last feedback or invitation.
 				</li>
 				<li>
 					Deleted information may remain recoverable in Cloudflare's database backups for up to 30
@@ -235,9 +244,18 @@ site.get("/privacy", async (c) => {
 					A cookie remembers this browser for up to 180 days, so you can come back to your feedback.
 				</li>
 				<li>
-					Answers you haven't sent stay in this browser. We clear them the next time you open a
-					round, once you haven't changed any feedback of that type for a week. Anyone using this
-					browser may see them. The name and address you typed stay until you close the tab.
+					Until you send your first feedback, your answers stay in this browser. Once we recognize
+					you, we save your answers automatically. We also save any unsent answers in this browser
+					and try to send them when you return.
+				</li>
+				<li>
+					We clear unsent answers the next time you open a feedback page after a week without
+					changes to that page's answers.
+				</li>
+				<li>This browser remembers your sort order and whether you hide answered items.</li>
+				<li>
+					Anyone using this browser may see your answers. This tab also remembers the name and email
+					address you entered until you close it.
 				</li>
 				<li>
 					Using someone else's device? Press “Forget this browser” on{" "}
@@ -247,15 +265,26 @@ site.get("/privacy", async (c) => {
 			<h2>Your choices</h2>
 			<ul>
 				<li>
-					You can see and delete what you sent on <a href="/you">Your feedback</a>.
+					Open <a href="/you">Your feedback</a> to delete what you sent or see your answers to items
+					you can still open.
 				</li>
 				<li>
 					To get a copy, correct something or delete something you can't reach, tell Rick or email{" "}
 					<a href="mailto:legal@two.gg">legal@two.gg</a>.
 				</li>
 			</ul>
+			<h2>Tracking</h2>
 			<p>
-				<small>Last changed December 22, 2026.</small>
+				We don't track your activity across other websites. Cloudflare may process browser and
+				connection information across sites that use its security checks.
+			</p>
+			<h2>Changes to this notice</h2>
+			<p>
+				When we make a significant change, we'll post the revised notice here and update its
+				effective date.
+			</p>
+			<p>
+				<small>Effective December 23, 2026.</small>
 			</p>
 		</Page>,
 	);
@@ -263,38 +292,44 @@ site.get("/privacy", async (c) => {
 
 site.get("/you", async (c) => {
 	const viewer = await viewerOf(c);
-	const { person, session } = viewer;
-	const [emails, sent] = await Promise.all([
+	const { person } = viewer;
+	const [emails, types, sent] = await Promise.all([
 		isOn(c.env.DB, "emails"),
+		typesOf(c.env.DB, viewer),
 		c.env.DB.prepare(
-			`SELECT r.is_confirmed, o.type, o.slug, o.title, COUNT(a.version_id) AS answers
-			FROM responses r JOIN rounds o ON o.id = r.round_id LEFT JOIN answers a ON a.response_id = r.id
-			WHERE (r.person_id = ? AND r.is_confirmed = 1) OR (r.session = ? AND r.is_confirmed = 0)
-			GROUP BY r.id ORDER BY r.updated_at DESC`,
+			`SELECT t.slug, t.title, COUNT(*) AS answers, MIN(f.is_confirmed) AS is_confirmed
+			FROM feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
+			JOIN types t ON t.slug = i.type WHERE ${MINE} GROUP BY t.slug ORDER BY t.position`,
 		)
-			.bind(person?.id ?? 0, session)
-			.all<{
-				is_confirmed: number;
-				type: string;
-				slug: string;
-				title: string;
-				answers: number;
-			}>(),
+			.bind(...isMine(viewer))
+			.all<{ slug: string; title: string; answers: number; is_confirmed: number }>(),
 	]);
+	const isConfirmed = Boolean(person?.email_confirmed_at);
 	return c.html(
-		<Page title="Your feedback" nav={<Nav />}>
+		<Page title="Your feedback" nav={<Nav types={types} />}>
 			<h1>Your feedback</h1>
 			{sent.results.length === 0 && <p>You haven't sent any feedback from this device.</p>}
 			{sent.results.map((row) => (
 				<p>
-					<a href={`/${row.type}/${row.slug}/`}>{row.title}</a>, {plural(row.answers, "answer")}
+					{types.some(({ slug }) => slug === row.slug) ? (
+						<a href={`/${row.slug}?show=done`}>{row.title}</a>
+					) : (
+						`${row.title} (not open to you right now)`
+					)}
+					, {plural(row.answers, "answer")}
 					{!row.is_confirmed && ". Email not confirmed yet"}
 				</p>
 			))}
-			{person?.updates_at && (
-				<form method="post" action="/you/stop" class="card stack">
-					<p>You get an email when there is a new round.</p>
-					<button type="submit">Stop these emails</button>
+			{emails && isConfirmed && (
+				<form method="post" action="/you/updates" class="card stack">
+					<p>
+						{person?.updates_at
+							? "You get an email when there's something new."
+							: "Want an email when there's something new?"}
+					</p>
+					<button type="submit" name="updates" value={person?.updates_at ? "off" : "on"}>
+						{person?.updates_at ? "Stop these emails" : "Yes, email me"}
+					</button>
 				</form>
 			)}
 			{(person || sent.results.length > 0) && (
@@ -321,9 +356,15 @@ site.get("/you", async (c) => {
 	);
 });
 
-site.post("/you/stop", async (c) => {
+site.post("/you/updates", async (c) => {
 	const { person } = await viewerOf(c);
-	if (person) await stopUpdates(c.env.DB, person.stop_token);
+	const wants = (await c.req.parseBody()).updates === "on";
+	if (person && !wants) await stopUpdates(c.env.DB, person.stop_token);
+	if (person?.email_confirmed_at && wants) {
+		await c.env.DB.prepare("UPDATE people SET updates_at = ? WHERE id = ?")
+			.bind(Date.now(), person.id)
+			.run();
+	}
 	return c.redirect("/you", 303);
 });
 
@@ -363,7 +404,7 @@ site.get("/stop/:token", (c) =>
 	c.html(
 		<Page title={STOP} nav={<Nav />}>
 			<h1>{STOP}?</h1>
-			<p>You won't get invitations or emails about new rounds.</p>
+			<p>You won't get invitations or emails about new things.</p>
 			<form method="post">
 				<button type="submit">Stop them</button>
 			</form>
@@ -380,17 +421,17 @@ site.post("/stop/:token", async (c) => {
 			<h1>Done.</h1>
 			<p>
 				{isKnown
-					? "You won't get any more invitations or emails about new rounds."
+					? "You won't get any more invitations or emails about new things."
 					: "We don't have your address anymore."}
 			</p>
 		</Page>,
 	);
 });
 
-const isLimited = async (c: C) =>
+const isLimited = async (c: C, what: string) =>
 	!(
 		await c.env.SUBMITS.limit({
-			key: c.req.header("cf-connecting-ip") ?? "unknown",
+			key: `${what} ${c.req.header("cf-connecting-ip") ?? "unknown"}`,
 		})
 	).success;
 
@@ -406,7 +447,8 @@ async function mayMail(db: D1Database, personId: number) {
 }
 
 site.post("/sign-in", async (c) => {
-	if (await isLimited(c)) return c.text("Too many tries. Wait a minute and try again.", 429);
+	if (await isLimited(c, "sign-in"))
+		return c.text("Too many tries. Wait a minute and try again.", 429);
 	const form = await c.req.parseBody();
 	const email = String(form.email ?? "")
 		.trim()
@@ -414,9 +456,18 @@ site.post("/sign-in", async (c) => {
 	const person = await c.env.DB.prepare("SELECT * FROM people WHERE email = ? AND is_blocked = 0")
 		.bind(email)
 		.first<Person>();
+	const sender = await senderOf(c.env.DB, await viewerOf(c));
 	const send = async (known: Person & { email: string }) => {
 		if (!(await isOn(c.env.DB, "emails")) || !(await mayMail(c.env.DB, known.id))) return;
-		await sendMail(c.env, known, signInMail(await makeLink(c.env, "signin", known.id, "/")));
+		// Someone whose first email got lost also confirms what this device sent under that address.
+		const isTheirs = sender?.isConfirmed === false && sender.person.id === known.id;
+		const url = isTheirs
+			? await makeLink(c.env, "confirm", known.id, "/", {
+					session: sender.session,
+					wantsUpdates: false,
+				})
+			: await makeLink(c.env, "signin", known.id, "/");
+		await sendMail(c.env, known, signInMail(url));
 	};
 	if (person?.email) {
 		c.executionCtx.waitUntil(send({ ...person, email: person.email }));
@@ -433,7 +484,7 @@ type Link = {
 	hash: string;
 	kind: "confirm" | "signin" | "invite";
 	person_id: number;
-	response_id: number | null;
+	session: string | null;
 	wants_updates: number;
 	path: string;
 	created_at: number;
@@ -475,19 +526,18 @@ site.get("/in/:token", async (c) => {
 site.post("/in/:token", async (c) => {
 	const link = await findLink(c, c.req.param("token"));
 	if (!link) return c.html(<OldLink />, 404);
+	const { DB } = c.env;
 	if (link.kind !== "invite") {
-		await c.env.DB.prepare("DELETE FROM links WHERE hash = ?").bind(link.hash).run();
-		await c.env.DB.prepare("UPDATE people SET email_confirmed_at = ? WHERE id = ?")
+		await DB.prepare("DELETE FROM links WHERE hash = ?").bind(link.hash).run();
+		await DB.prepare("UPDATE people SET email_confirmed_at = ? WHERE id = ? AND email IS NOT NULL")
 			.bind(Date.now(), link.person_id)
 			.run();
 	}
-	if (link.response_id) {
-		await confirmResponses(c.env.DB, { ...link, response_id: link.response_id });
-	}
+	if (link.kind === "confirm") await confirmFeedback(DB, link);
 	const { session } = await viewerOf(c);
-	await c.env.DB.prepare(
+	await DB.prepare(
 		`DELETE FROM sessions WHERE hash = ?1
-		AND NOT EXISTS (SELECT 1 FROM responses WHERE session = ?1 AND is_confirmed = 0)`,
+		AND NOT EXISTS (SELECT 1 FROM feedback WHERE session = ?1 AND is_confirmed = 0)`,
 	)
 		.bind(session)
 		.run();
@@ -506,82 +556,71 @@ async function isHuman(c: C, answer: string | undefined) {
 	return (await response.json<{ success: boolean }>()).success;
 }
 
-function versionJson(round: RoundRow, design: Design, version: Version) {
-	const isHere = version === design.current;
-	const at = (which: string, path: string) =>
-		isHere ? path : `~/${version.round_slug}/${version.key}/${which}`;
-	return {
-		ref: version.ref,
-		name: versionName(version, design),
-		label: version.label,
-		made: day(version.made),
-		changed: version.changed,
-		why: version.why,
-		options: version.options,
-		picks: version.picks,
-		image: version.image && at("image", version.image),
-		media: version.media.map((item, index) => ({
-			alt: item.alt,
-			src: at(String(index), item.src),
-			poster: item.poster && at(`${index}-poster`, item.poster),
-			film: /\.(mp4|webm)$/.test(item.src),
-		})),
-		round: round.slug,
-	};
-}
+const versionJson = (item: Item, version: Version) => ({
+	ref: version.ref,
+	name: versionName(item, version),
+	made: day(version.made),
+	about: version.about,
+	details: version.details,
+	media: mediaOf(version),
+	cover: coverOf(version),
+	options: version.options,
+	picks: version.picks,
+	picksLabel: version.picksLabel,
+	changed: version.changed,
+	why: version.why,
+	...(version.isHeld && { isHeld: true }),
+});
 
-site.get("/api/round/:type/:slug", async (c) => {
+/** A person can answer with one tap once we know them and they said this is for them. */
+const isReady = ({ person }: Sender) => person.is_owner === 1 || person.agreed_at !== null;
+
+site.get("/api/items/:type", async (c) => {
 	const viewer = await viewerOf(c);
-	const round = await findRound(c.env.DB, viewer, c.req.param("type"), c.req.param("slug"));
-	if (!round) return c.json({ error: "This page is private." }, 404);
-	const { here, moved } = await designsOfRound(c.env.DB, viewer, round);
-	const [mine, emails] = await Promise.all([
-		answersOf(c.env.DB, viewer, round, here),
-		isOn(c.env.DB, "emails"),
+	const type = c.req.param("type");
+	const { DB } = c.env;
+	const [items, mine, sender, emails] = await Promise.all([
+		itemsOf(DB, viewer, type),
+		answersOf(DB, viewer, type),
+		senderOf(DB, viewer),
+		isOn(DB, "emails"),
 	]);
-	const { person } = viewer;
 	c.header("cache-control", "private, no-store");
+	if (items.length === 0) return c.json({ error: "This page is private." }, 404);
+	const { person } = viewer;
 	return c.json({
-		title: round.title,
-		isOpen: round.is_open === 1,
-		onlyYou: round.visibility === "private",
-		designs: here.map((design) => ({
-			id: design.current.key,
-			versions: [design.current, ...design.older].map((version) =>
-				versionJson(round, design, version),
-			),
-		})),
-		moved: moved.map(({ version, to }) => ({
-			id: version.key,
-			label: to.label,
-			url: `/${round.type}/${to.round_slug}/#q=${to.key}`,
+		items: items.map((item) => ({
+			id: item.slug,
+			title: item.title,
+			kind: item.kind,
+			set: item.set,
+			isOnSale: item.isOnSale,
+			made: item.newest.made,
+			// Only Rick sees who else can open an item, and what Rick said about it before.
+			...(person?.is_owner && { visibility: item.visibility, said: item.ownerNote }),
+			versions: versionsOf(item).map((version) => versionJson(item, version)),
 		})),
 		mine,
+		isReady: sender !== null && isReady(sender),
 		me: person && {
 			name: person.name,
 			email: person.email ?? "",
 			updates: person.updates_at !== null,
 		},
 		emails,
-		forWhom: person?.is_owner ? null : FOR_WHOM,
+		dashboard: person?.is_owner ? c.env.ADMIN_URL : null,
 		turnstile: person ? null : c.env.TURNSTILE_SITE_KEY,
 	});
 });
 
 /** Asks someone to confirm an address, unless it was asked often enough today. */
-async function askToConfirm(
-	c: C,
-	round: RoundRow,
-	person: Person,
-	responseId: number,
-	wantsUpdates: boolean,
-) {
+async function askToConfirm(c: C, type: string, sender: Sender, wantsUpdates: boolean) {
+	const { person, session } = sender;
 	if (!person.email || !(await isOn(c.env.DB, "emails"))) return false;
 	if (!(await mayMail(c.env.DB, person.id))) return false;
-	const path = `/${round.type}/${round.slug}/`;
-	const url = await makeLink(c.env, "confirm", person.id, path, { responseId, wantsUpdates });
+	const url = await makeLink(c.env, "confirm", person.id, `/${type}`, { session, wantsUpdates });
 	const to = { ...person, email: person.email };
-	return sendMail(c.env, to, confirmMail(round.title, url, wantsUpdates)).then(
+	return sendMail(c.env, to, confirmMail(url, wantsUpdates)).then(
 		() => true,
 		(error: unknown) => {
 			console.error("The confirm email was not sent", String(error));
@@ -591,97 +630,72 @@ async function askToConfirm(
 }
 
 /** Saves what someone we already know typed about themselves. */
-async function updatePerson(db: D1Database, person: Person, given: Submission) {
-	const email = person.email ?? (given.email || null);
+async function updatePerson(db: D1Database, person: Person, given: Details) {
 	const updates = given.updates && person.email_confirmed_at !== null;
-	await db
-		.prepare(
-			`UPDATE people SET name = ?2, seen_at = ?3, updates_at = CASE WHEN ?4 THEN COALESCE(updates_at, ?3) END,
-			stopped_at = CASE WHEN updates_at IS NOT NULL AND NOT ?4 THEN ?3 ELSE stopped_at END,
-			email = CASE WHEN EXISTS (SELECT 1 FROM people WHERE email = ?5 AND id <> ?1) THEN email ELSE ?5 END
-			WHERE id = ?1`,
-		)
-		.bind(person.id, given.name, Date.now(), Number(updates), email)
-		.run();
 	const saved = await db
-		.prepare("SELECT * FROM people WHERE id = ?")
-		.bind(person.id)
+		.prepare(
+			`UPDATE people SET name = ?2, seen_at = ?3, agreed_at = ?3,
+			updates_at = CASE WHEN ?4 THEN COALESCE(updates_at, ?3) ELSE updates_at END,
+			email = CASE WHEN EXISTS (SELECT 1 FROM people WHERE email = ?5 AND id <> ?1) THEN email ELSE ?5 END
+			WHERE id = ?1 RETURNING *`,
+		)
+		.bind(person.id, given.name, Date.now(), Number(updates), person.email ?? (given.email || null))
 		.first<Person>();
 	return saved ?? person;
 }
 
-async function whoSent(c: C, viewer: Viewer, given: Submission) {
-	if (viewer.person && viewer.session) {
-		return {
-			person: await updatePerson(c.env.DB, viewer.person, given),
-			session: viewer.session,
-			isKnown: true,
-		};
+/** Works out who is answering from what they typed. Returns the reason if they can't. */
+async function introduce(c: C, viewer: Viewer, known: Sender | null, given: Details) {
+	if (!given.mayTakePart) return `For now, this is for ${FOR_WHOM}.`;
+	const { DB } = c.env;
+	if (known?.isConfirmed) {
+		return { ...known, person: await updatePerson(DB, known.person, given) };
 	}
-	return {
-		person: await findOrAddPerson(c.env.DB, given.email, given.name),
-		session: viewer.session ?? (await startSession(c, null)),
-		isKnown: false,
-	};
+	if (!given.email) return "Add your email address.";
+	if (!(await isHuman(c, given.turnstile))) {
+		return "We couldn't check that you're a person. Try again.";
+	}
+	const person = await findOrAddPerson(DB, given.email, given.name);
+	await DB.prepare("UPDATE people SET agreed_at = COALESCE(agreed_at, ?) WHERE id = ?")
+		.bind(Date.now(), person.id)
+		.run();
+	const session = viewer.session ?? (await startSession(c, null));
+	return { person, session, isConfirmed: false };
 }
 
-site.post("/api/round/:type/:slug", async (c) => {
-	if (await isLimited(c)) {
-		return c.json({ error: "Too many tries. Wait a minute and try again." }, 429);
+site.post("/api/feedback/:type", async (c) => {
+	if (await isLimited(c, "feedback")) {
+		return c.json({ error: "Too many answers at once. We'll try again in a minute." }, 429);
 	}
+	const { DB } = c.env;
+	const type = c.req.param("type");
 	const viewer = await viewerOf(c);
-	const round = await findRound(c.env.DB, viewer, c.req.param("type"), c.req.param("slug"));
-	if (!round) return c.json({ error: "This page is private." }, 404);
-	if (!round.is_open) return c.json({ error: "This round is closed." }, 409);
+	const items = await itemsOf(DB, viewer, type);
+	if (items.length === 0) return c.json({ error: "This page is private." }, 404);
 	const given = Submission.safeParse(await c.req.json().catch(() => null));
 	if (!given.success) return c.json({ error: "Check your name and email address." }, 400);
-	const { here } = await designsOfRound(c.env.DB, viewer, round);
-	const answers = readAnswers(here, given.data.answers);
-	if (!answers) {
-		return c.json({ error: "This page has changed. Reload it and send again." }, 409);
+	const { answers: asked, details } = given.data;
+	const answers = matchAnswers(items, asked);
+	if (!answers) return c.json({ error: "This page has changed. Reload it to go on." }, 409);
+
+	const known = await senderOf(DB, viewer);
+	if (!details && !(known && isReady(known))) {
+		return c.json({ error: "Tell us who you are first.", needsDetails: true }, 403);
 	}
-	if (answers.length === 0 && !given.data.note) {
-		return c.json({ error: "Answer at least one first." }, 400);
+	const sender = details ? await introduce(c, viewer, known, details) : known;
+	if (!sender) return c.json({ error: "Tell us who you are first.", needsDetails: true }, 403);
+	if (typeof sender === "string") return c.json({ error: sender }, 400);
+	if (sender.person.is_blocked) {
+		return c.json({ error: "We can't take feedback from you." }, 403);
 	}
-	if (!given.data.mayTakePart && !viewer.person?.is_owner) {
-		return c.json({ error: `For now, this is for ${FOR_WHOM}.` }, 400);
-	}
-	if (!viewer.person) {
-		if (!given.data.email) return c.json({ error: "Add your email address." }, 400);
-		if (!(await isHuman(c, given.data.turnstile))) {
-			return c.json({ error: "We couldn't check that you're a person. Try again." }, 403);
-		}
-	}
-	const { person, session, isKnown } = await whoSent(c, viewer, given.data);
-	if (person.is_blocked) return c.json({ error: "We can't take feedback from you." }, 403);
-	const response = await saveResponse(
-		c.env.DB,
-		round,
-		session,
-		person,
-		isKnown,
-		given.data,
-		answers,
-	);
-	const wantsUpdates = given.data.updates && person.email_confirmed_at === null;
-	const asks = !isKnown || wantsUpdates;
-	const emailed = asks && (await askToConfirm(c, round, person, response, wantsUpdates));
+	await saveAnswers(DB, sender, answers);
+	const wantsUpdates = Boolean(details?.updates) && sender.person.email_confirmed_at === null;
+	const asks = details && (!sender.isConfirmed || wantsUpdates);
+	const emailed = asks ? await askToConfirm(c, type, sender, wantsUpdates) : false;
 	return c.json({ emailed });
 });
 
-site.get("/:type/:slug/~/:old/:key/:which{image|[0-9](-poster)?}", async (c) => {
-	const { type, slug, old, key, which } = c.req.param();
-	const viewer = await viewerOf(c);
-	const round = await findRound(c.env.DB, viewer, type, slug);
-	if (!round) return c.notFound();
-	const { here } = await designsOfRound(c.env.DB, viewer, round);
-	const version = here
-		.flatMap((design) => design.older)
-		.find((older) => older.round_slug === old && older.key === key);
-	const path = version && mediaPath(version, which);
-	const hash = path && (await hashOf(c.env.DB, version.round_id, path));
-	return hash ? sendFile(c, path, hash) : c.notFound();
-});
+site.get("/media/:version/:name", async (c) => sendMedia(c, await viewerOf(c)));
 
 const Private = ({ emails }: { emails: boolean }) => (
 	<Page title="This page is private" nav={<Nav />}>
@@ -690,57 +704,47 @@ const Private = ({ emails }: { emails: boolean }) => (
 	</Page>
 );
 
-site.get("/:type/:slug/:path{.*}", async (c) => {
-	const { type, slug } = c.req.param();
-	const path = c.req.param("path") || "index.html";
-	const round = await findRound(c.env.DB, await viewerOf(c), type, slug);
-	if (!round && path === "index.html") {
-		return c.html(<Private emails={await isOn(c.env.DB, "emails")} />, 404);
-	}
-	const hash = round && (await hashOf(c.env.DB, round.id, path));
-	return hash ? sendFile(c, path, hash) : c.notFound();
-});
+const APP_POLICY = [
+	"default-src 'self'",
+	"script-src 'self' https://challenges.cloudflare.com",
+	"style-src 'self' 'unsafe-inline'",
+	"frame-src 'self' https://challenges.cloudflare.com",
+	"form-action 'self'",
+	"base-uri 'none'",
+	"frame-ancestors 'none'",
+].join("; ");
 
-site.get("/:type/", async (c) => {
-	const type = c.req.param("type");
+/** One page holds every item of a type. An item's own address opens the same page on that item. */
+site.get("/:type/:slug?", async (c) => {
+	const { type, slug } = c.req.param();
 	const viewer = await viewerOf(c);
-	const [all, types, designs] = await Promise.all([
-		roundsFor(c.env.DB, viewer),
-		typesBySlug(c.env.DB),
-		designsOfType(c.env.DB, viewer, type),
-	]);
-	const rounds = all.filter((round) => round.type === type);
-	const about = types.get(type);
-	if (!about || rounds.length === 0) {
+	const types = await typesOf(c.env.DB, viewer);
+	const about = types.find((one) => one.slug === type);
+	const [item] = slug ? await itemsOf(c.env.DB, viewer, type, slug) : [];
+	if (!about || (slug && !item)) {
 		return c.html(<Private emails={await isOn(c.env.DB, "emails")} />, 404);
 	}
+	c.header("content-security-policy", APP_POLICY);
+	c.header("cache-control", "private, no-cache");
 	return c.html(
-		<Page title={`${about.title} · TWO Feedback`} nav={<Nav />}>
+		<Page
+			title={`${item?.title ?? about.title} · TWO Feedback`}
+			nav={<Nav types={types} here={type} />}
+		>
 			<h1>{about.title}</h1>
 			<p class="lead">{about.description}</p>
-			<div class="rounds">
-				{rounds
-					.map((round) => ({
-						round,
-						designs: designs.filter((design) => design.current.round_id === round.id).length,
-					}))
-					.filter(({ designs }) => designs > 0)
-					.map((entry) => (
-						<RoundLink {...entry} />
-					))}
+			<div id="items" data-type={type} data-title={about.title}>
+				<p role="status">Loading…</p>
 			</div>
-			<h2>Everything, newest first</h2>
-			<div class="tiles">
-				{designs.map((design) => (
-					<DesignLink type={type} design={design} />
-				))}
-			</div>
+			<noscript>
+				<p>Turn on JavaScript to see and answer these.</p>
+			</noscript>
+			<script type="module" src="/items.js" />
 		</Page>,
 	);
 });
 
-site.get("/:type", (c) => c.redirect(`/${c.req.param("type")}/`, 301));
-site.get("/:type/:slug", (c) => c.redirect(`/${c.req.param("type")}/${c.req.param("slug")}/`, 301));
+site.get("/:type/", (c) => c.redirect(`/${c.req.param("type")}`, 301));
 
 export const notFound = (c: C) =>
 	c.html(

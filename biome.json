@@ -2,5 +2,6 @@
 	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
 	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
 	"formatter": { "lineWidth": 100 },
+	"linter": { "rules": { "style": { "noDescendingSpecificity": "off" } } },
 	"files": { "includes": ["**", "!worker-configuration.d.ts", "!public/fonts"] }
 }

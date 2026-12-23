@@ -10,7 +10,8 @@ const open = new Hono<{ Bindings: Env }>()
 	.route("/", site)
 	.notFound(notFound);
 
-function secured(response: Response) {
+/** `formsTo` is another site that a form may end up on, because browsers check that too. */
+function secured(response: Response, formsTo = "") {
 	const secure = new Response(response.body, response);
 	secure.headers.set("x-robots-tag", "noindex, nofollow");
 	secure.headers.set("x-content-type-options", "nosniff");
@@ -19,7 +20,7 @@ function secured(response: Response) {
 	if (!secure.headers.has("content-security-policy")) {
 		secure.headers.set(
 			"content-security-policy",
-			"default-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+			`default-src 'self'; form-action 'self' ${formsTo}; base-uri 'none'; frame-ancestors 'none'`,
 		);
 	}
 	return secure;
@@ -29,7 +30,8 @@ export default {
 	async fetch(request, env, ctx) {
 		const { host } = new URL(request.url);
 		if (host === new URL(env.ADMIN_URL).host) {
-			return secured(await admin.fetch(request, env, ctx));
+			// "Review as yourself" goes from the dashboard to the site.
+			return secured(await admin.fetch(request, env, ctx), env.SITE_URL);
 		}
 		if (host === new URL(env.SITE_URL).host) {
 			return secured(await open.fetch(request, env, ctx));
