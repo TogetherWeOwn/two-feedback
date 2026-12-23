@@ -140,7 +140,8 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 
 		/** Measures what is there to see. Everything else adapts to its size. */
 		function focus(most = 100_000) {
-			const box = poses.room(() => measure(shown, most));
+			const box = new Box3();
+			poses.visit(() => box.union(measure(shown, most)));
 			orbit.setBox(box);
 			light.fit(box);
 			compare.fit(box);
@@ -148,20 +149,22 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			beside.textContent = compare.isCoin() ? "Next to a coin" : "Next to a person";
 		}
 
-		/** What each pose or movement shows. A model without them has one entry. */
-		const seen = Array.from({ length: Math.max(model.poses.length, 1) }, (_, at) => {
-			const visible = new Set();
-			poses.room(() => {
-				for (const mesh of meshes) if (!isHidden(mesh)) visible.add(mesh);
-				return new Box3();
-			}, at);
-			return visible;
-		});
-		const shows = (at, some) => some.some((mesh) => seen[at].has(mesh));
-		/** The poses to try for a part that the chosen one hides, the still ones first. */
-		const others = [...seen.keys()].sort(
-			(a, b) => Number(model.poses[b]?.isStill) - Number(model.poses[a]?.isStill),
-		);
+		const sizeOf = (box) => box.getSize(new Vector3()).length();
+		/**
+		 * Whether these meshes can be seen for all of a pose or movement: it never hides them, and they
+		 * don't travel so far that they are only a dot.
+		 */
+		function stays(some, pose) {
+			const way = new Box3();
+			let least = Number.POSITIVE_INFINITY;
+			const look = () => {
+				const box = measure(some, 500);
+				way.union(box);
+				least = Math.min(least, sizeOf(box));
+			};
+			poses.visit(look, { pose, count: 24 });
+			return least > sizeOf(way) / 8;
+		}
 
 		let posed = 0;
 		function takePose(at) {
@@ -170,25 +173,33 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			pause.hidden = !poses.canMove();
 		}
 
-		const partMeshes = new Map([["Everything", meshes]]);
+		/** The poses in the order to try them for a part: the still ones first. */
+		const isStill = (at) => Number(model.poses[at].isStill);
+		const order = [...model.poses.keys()].sort((a, b) => isStill(b) - isStill(a));
+		/** Each part, with the pose to look at it in when the chosen one doesn't show it. */
+		const choosable = [{ name: "Everything", some: meshes }];
 		for (const [name, nodes] of parts) {
 			const inside = new Set();
 			for (const node of nodes) node.traverse((one) => inside.add(one));
 			const some = meshes.filter((mesh) => inside.has(mesh));
-			if (others.some((at) => shows(at, some))) partMeshes.set(name, some);
+			const home = (order.length > 0 ? order : [0]).find((at) => stays(some, at));
+			if (home !== undefined) choosable.push({ name, some, home });
 		}
-		const partNames = [...partMeshes.keys()];
 		function showPart(at) {
-			shown = partMeshes.get(partNames[at]);
-			if (!shows(posed, shown)) {
-				takePose(others.find((other) => shows(other, shown)));
-				pose.mark(posed);
+			const { some, home } = choosable[at];
+			shown = some;
+			if (at > 0 && !stays(some, posed)) {
+				takePose(home);
+				pose.mark(home);
 			}
 			surface.showOnly(shown);
 			focus();
 			orbit.showAll(at === 0 ? firstSides : {});
 		}
-		const part = choices(partNames, showPart);
+		const part = choices(
+			choosable.map(({ name }) => name),
+			showPart,
+		);
 
 		function reset() {
 			if (shown !== meshes) {
@@ -203,12 +214,12 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 			model.poses.map(({ clip }) => clip.name),
 			redraw((at) => {
 				takePose(at);
-				if (shows(at, shown)) {
+				if (shown === meshes || stays(shown, at)) {
 					// A crouch is lower than a stand, so the camera follows.
 					focus(20_000);
 					orbit.refit();
 				} else {
-					// This pose hides the chosen part.
+					// The chosen part can't be seen for all of it.
 					part.mark(0);
 					showPart(0);
 				}
@@ -282,7 +293,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 						),
 					],
 				},
-				{ name: "Parts", controls: partNames.length > 1 ? part.buttons : [] },
+				{ name: "Parts", controls: choosable.length > 1 ? part.buttons : [] },
 				{
 					name: "Light",
 					controls: [

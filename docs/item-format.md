@@ -108,7 +108,7 @@ The site's viewer opens it. People can turn it, zoom in, change the light and se
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Animation clips                                                 | A button for each pose or movement, with the clip's name. The first one shows at the start. A pose is a clip with one key. |
 | `KHR_materials_variants`                                        | A button for each look, with the variant's name.                                                                           |
-| A node with `"extras": { "part": "House wall" }`                | A button that shows only this part. Nodes with the same name are one part.                                                 |
+| A node with `"extras": { "part": "House wall" }`                | A button that shows only this part. Nodes with the same name are one part. It needs a pose or movement that shows it the whole time, or it gets no button.                                                 |
 | `"extras": { "view": { "around": 35, "up": 10 } }` on the scene | The first view. `around` is degrees from the front toward the model's own left, and `up` is degrees above the horizon.     |
 | `"light": "night"` next to `view`                               | The light at the start: `studio`, `daylight` or `night`.                                                                   |
 

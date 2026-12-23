@@ -1,5 +1,5 @@
 // The poses and movements in a model. One blends into the next.
-import { AnimationMixer, Box3, MathUtils } from "three";
+import { AnimationMixer, MathUtils } from "three";
 
 /** Thousandths of a second. */
 const BLEND = 280;
@@ -25,23 +25,21 @@ export function makePoses(scene, poses) {
 	}
 
 	/** Runs `look` at a few moments of a pose or movement, and puts everything back. */
-	function room(look, pose = chosen) {
+	function visit(look, { pose = chosen, count = 8 } = {}) {
 		const before = actions.map(({ weight, time }) => ({ weight, time }));
 		for (const [at, action] of actions.entries()) action.setEffectiveWeight(Number(at === pose));
-		const box = new Box3();
-		const moments = canMove(pose) ? 8 : 1;
+		const moments = canMove(pose) ? count : 1;
 		for (let at = 0; at < moments; at++) {
 			const action = actions[pose];
 			if (action) action.time = (at / moments) * action.getClip().duration;
 			mixer.update(0);
 			scene.updateMatrixWorld(true);
-			box.union(look());
+			look();
 		}
 		for (const [at, { weight, time }] of before.entries()) {
 			actions[at].setEffectiveWeight(weight).time = time;
 		}
 		mixer.update(0);
-		return box;
 	}
 
 	// The first pose is there from the start.
@@ -49,7 +47,7 @@ export function makePoses(scene, poses) {
 
 	return {
 		step,
-		room,
+		visit,
 		canMove: () => canMove(),
 		choose(at) {
 			chosen = at;
