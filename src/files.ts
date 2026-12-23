@@ -1,15 +1,19 @@
 import type { Context } from "hono";
-import { contentType } from "./round.ts";
+import { findMedia, type OWNER } from "./items.ts";
+import type { Viewer } from "./people.ts";
 
-const PAGE_POLICY = [
-	"default-src 'self'",
-	"script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
-	"style-src 'self' 'unsafe-inline'",
-	"img-src 'self' blob: data:",
-	"frame-src https://challenges.cloudflare.com",
-	"form-action 'self'",
-	"base-uri 'none'",
-	"frame-ancestors 'none'",
+const FILE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+/** A small page people can play with. It runs alone: no cookies, no network, nothing of ours. */
+const PLAY_POLICY = [
+	"default-src 'none'",
+	"script-src 'unsafe-inline'",
+	"style-src 'unsafe-inline'",
+	"img-src data: blob:",
+	"media-src data: blob:",
+	"font-src data:",
+	"frame-ancestors 'self'",
+	"sandbox allow-scripts allow-downloads",
 ].join("; ");
 
 type Range = { offset?: number; length?: number; suffix?: number };
@@ -20,20 +24,20 @@ function rangeOf({ offset = 0, length, suffix }: Range, size: number) {
 	return { start: offset, end: offset + (length ?? size - offset) - 1 };
 }
 
-/** Sends one stored file. Phones ask for films in parts, so ranges have to work. */
-export async function sendFile(c: Context<{ Bindings: Env }>, path: string, hash: string) {
+/** Sends one picture or film. Phones ask for films in parts, so ranges have to work. */
+export async function sendMedia(c: Context<{ Bindings: Env }>, viewer: Viewer | typeof OWNER) {
+	const { version, name } = c.req.param() as { version: string; name: string };
+	const file = await findMedia(c.env.DB, viewer, Number(version), name);
+	if (!file) return c.notFound();
 	const asked = c.req.raw.headers;
-	const object = await c.env.MEDIA.get(hash, { range: asked, onlyIf: asked });
+	const object = await c.env.MEDIA.get(file.hash, { range: asked, onlyIf: asked });
 	if (!object) return c.notFound();
-	const type = contentType(path) ?? "application/octet-stream";
 	const headers = new Headers({
-		"content-type": type,
+		"content-type": file.type,
 		etag: object.httpEtag,
 		"accept-ranges": "bytes",
-		"cache-control": type.startsWith("text/html") ? "private, no-cache" : "private, max-age=3600",
-		"content-security-policy": type.startsWith("text/html")
-			? PAGE_POLICY
-			: "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+		"cache-control": "private, max-age=604800",
+		"content-security-policy": file.type.startsWith("text/html") ? PLAY_POLICY : FILE_POLICY,
 	});
 	if (!("body" in object)) return new Response(null, { status: 304, headers });
 	if (!asked.has("range") || !object.range) {
@@ -44,23 +48,4 @@ export async function sendFile(c: Context<{ Bindings: Env }>, path: string, hash
 	headers.set("content-range", `bytes ${start}-${end}/${object.size}`);
 	headers.set("content-length", String(end - start + 1));
 	return new Response(object.body, { status: 206, headers });
-}
-
-export async function hashOf(db: D1Database, roundId: number, path: string) {
-	const file = await db
-		.prepare("SELECT hash FROM files WHERE round_id = ? AND path = ?")
-		.bind(roundId, path)
-		.first<{ hash: string }>();
-	return file?.hash ?? null;
-}
-
-/** The picture, film or poster that `which` names: "image", "2" or "2-poster". */
-export function mediaPath(
-	version: { image: string | null; media: { src: string; poster?: string }[] },
-	which: string,
-) {
-	if (which === "image") return version.image;
-	const [index, poster] = which.split("-");
-	const item = version.media[Number(index)];
-	return (poster ? item?.poster : item?.src) ?? null;
 }

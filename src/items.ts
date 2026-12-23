@@ -1,0 +1,207 @@
+import { contentType, kindOf, type Media, type Option } from "./format.ts";
+import type { Viewer } from "./people.ts";
+
+export const WHO = {
+	private: "Only me",
+	invited: "People I invite",
+	public: "Anyone with the link",
+};
+
+export type Visibility = keyof typeof WHO;
+
+export const isVisibility = (value: string): value is Visibility => Object.hasOwn(WHO, value);
+
+/** A file as we keep it: its hash finds it in storage, and its path only says what kind it is. */
+export type Stored = Media & { hash: string; posterHash?: string };
+
+export type Version = {
+	id: number;
+	ref: string;
+	key: string;
+	number: number;
+	made: string;
+	about: string;
+	details: string;
+	media: Stored[];
+	options: Option[];
+	picks: string[];
+	picksLabel: string;
+	changed: string | null;
+	why: string | null;
+};
+
+export type Item = {
+	id: number;
+	type: string;
+	slug: string;
+	title: string;
+	kind: string;
+	set: string | null;
+	isOnSale: boolean;
+	ownerNote: string;
+	visibility: Visibility;
+	newest: Version;
+	older: Version[];
+};
+
+export type TypeRow = { slug: string; title: string; description: string; position: number };
+
+type Row = {
+	item_id: number;
+	type: string;
+	slug: string;
+	title: string;
+	kind: string;
+	made_with: string | null;
+	is_on_sale: number;
+	owner_note: string;
+	visibility: Visibility;
+	id: number;
+	key: string;
+	number: number;
+	made: string;
+	about: string;
+	details: string;
+	media: string;
+	options: string;
+	picks: string;
+	picks_label: string;
+	changed: string | null;
+	why: string | null;
+};
+
+export const OWNER = "owner";
+
+/** Which items someone may open, as a JSON list for `IN (SELECT value FROM json_each(?))`. */
+export function mayOpen(viewer: Viewer | typeof OWNER) {
+	const person = viewer === OWNER ? null : viewer.person;
+	const allowed: Visibility[] = ["public"];
+	if (viewer === OWNER || person?.is_owner) allowed.push("invited", "private");
+	else if (person?.is_invited && !person.is_blocked) allowed.push("invited");
+	return JSON.stringify(allowed);
+}
+
+const readVersion = (row: Row): Version => ({
+	id: row.id,
+	ref: `${row.slug}/${row.key}`,
+	key: row.key,
+	number: row.number,
+	made: row.made,
+	about: row.about,
+	details: row.details,
+	media: JSON.parse(row.media),
+	options: JSON.parse(row.options),
+	picks: JSON.parse(row.picks),
+	picksLabel: row.picks_label,
+	changed: row.changed,
+	why: row.why,
+});
+
+/** The items of one type that someone may open, newest first. */
+export async function itemsOf(
+	db: D1Database,
+	viewer: Viewer | typeof OWNER,
+	type: string,
+	slug: string | null = null,
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT i.id AS item_id, i.type, i.slug, i.title, i.kind, i.made_with, i.is_on_sale, i.owner_note,
+				i.visibility, v.id, v.key, v.number, v.made, v.about, v.details, v.media,
+				COALESCE(v.options, t.options) AS options, v.picks, v.picks_label, v.changed, v.why
+			FROM items i JOIN types t ON t.slug = i.type JOIN versions v ON v.item_id = i.id
+			WHERE i.type = ?1 AND (?2 IS NULL OR i.slug = ?2)
+			AND i.visibility IN (SELECT value FROM json_each(?3))
+			ORDER BY v.number DESC`,
+		)
+		.bind(type, slug, mayOpen(viewer))
+		.all<Row>();
+	const items = new Map<number, Item>();
+	for (const row of results) {
+		const known = items.get(row.item_id);
+		if (known) {
+			known.older.push(readVersion(row));
+			continue;
+		}
+		items.set(row.item_id, {
+			id: row.item_id,
+			type: row.type,
+			slug: row.slug,
+			title: row.title,
+			kind: row.kind,
+			set: row.made_with,
+			isOnSale: row.is_on_sale === 1,
+			ownerNote: row.owner_note,
+			visibility: row.visibility,
+			newest: readVersion(row),
+			older: [],
+		});
+	}
+	return [...items.values()].sort(
+		(a, b) => b.newest.made.localeCompare(a.newest.made) || a.title.localeCompare(b.title),
+	);
+}
+
+export const versionsOf = (item: Item) => [item.newest, ...item.older];
+
+export function versionName(item: Item, version: Version) {
+	if (version === item.newest) return item.older.length > 0 ? "Newest" : "";
+	return version.number === 1 ? "First version" : `Version ${version.number}`;
+}
+
+const ending = (path: string) => path.slice(path.lastIndexOf("."));
+
+/** Where a version's files are. The end of the address changes with the file, so browsers can keep it. */
+export function mediaOf(version: Pick<Version, "id" | "media">) {
+	return version.media.map((file, at) => {
+		const base = `/media/${version.id}/${at}`;
+		const poster =
+			file.poster && `${base}-poster${ending(file.poster)}?${file.posterHash?.slice(0, 8)}`;
+		return {
+			kind: kindOf(file.src),
+			alt: file.alt,
+			src: `${base}${ending(file.src)}?${file.hash.slice(0, 8)}`,
+			poster: poster ?? null,
+		};
+	});
+}
+
+/** The picture that stands for a version in a list. */
+export function coverOf(version: Pick<Version, "id" | "media">) {
+	const [first] = mediaOf(version);
+	return first?.kind === "picture" ? first.src : (first?.poster ?? null);
+}
+
+/** The file that an address from `mediaOf` names, if this viewer may open its item. */
+export async function findMedia(
+	db: D1Database,
+	viewer: Viewer | typeof OWNER,
+	versionId: number,
+	name: string,
+) {
+	const media = await db
+		.prepare(
+			`SELECT v.media FROM versions v JOIN items i ON i.id = v.item_id
+			WHERE v.id = ? AND i.visibility IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(versionId, mayOpen(viewer))
+		.first<string>("media");
+	const [, at, isPoster] = name.match(/^(\d+)(-poster)?\.\w+$/) ?? [];
+	const file = (JSON.parse(media ?? "[]") as Stored[])[Number(at)];
+	const hash = isPoster ? file?.posterHash : file?.hash;
+	const type = contentType((isPoster ? file?.poster : file?.src) ?? "");
+	return hash && type ? { hash, type } : null;
+}
+
+export async function typesOf(db: D1Database, viewer: Viewer | typeof OWNER) {
+	const { results } = await db
+		.prepare(
+			`SELECT slug, title, description, position FROM types t WHERE EXISTS (
+				SELECT 1 FROM items WHERE type = t.slug
+				AND visibility IN (SELECT value FROM json_each(?)))
+			ORDER BY position, title`,
+		)
+		.bind(mayOpen(viewer))
+		.all<TypeRow>();
+	return results;
+}

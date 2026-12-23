@@ -1,23 +1,26 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { filesNamedBy, pageProblems, Round, RoundType } from "../src/round.ts";
+import { filesNamedBy, Item, ItemType, Slug } from "../src/format.ts";
 
 const HELP = `Usage: node tools/feedback.ts <command>
 
-  check <folder>...             See whether a round is ready to publish
-  publish <folder>...           Publish rounds, oldest first
+  check <folder>...             See whether items are ready to publish
+  publish <folder>...           Publish items. New ones are private
   batches                       List approved feedback that is not done
   batch <id>                    Read one batch
   start <id>                    Say that work on a batch started
-  done <id> --summary <text> [--next <type>/<slug>]
-  results <type>/<slug>         Read every approved answer to one round
+  done <id> --summary <text>    Say what changed
+  results <type>[/<item>]       Read every approved answer
 
-FEEDBACK_KEY_FILE is a file with the key. FEEDBACK_URL is the site, if it is not the live one.`;
+A folder is <type>/<item>. FEEDBACK_KEY_FILE is a file with the key.
+FEEDBACK_URL is the site, if it is not the live one.`;
 
 const { FEEDBACK_KEY_FILE, FEEDBACK_URL = "https://feedback.two.gg" } = process.env;
+
+const MAX_BYTES = 40 * 1024 * 1024;
 
 async function call(path: string, init: { method?: string; body?: BodyInit } = {}) {
 	if (!FEEDBACK_KEY_FILE) throw new Error("Set FEEDBACK_KEY_FILE");
@@ -31,27 +34,34 @@ async function call(path: string, init: { method?: string; body?: BodyInit } = {
 	return JSON.parse(text);
 }
 
-async function readRound(folder: string) {
-	const read = async (path: string) => JSON.parse(await readFile(join(folder, path), "utf8"));
-	const round = Round.parse(await read("round.json"));
-	const type = RoundType.parse(await read("../type.json"));
-	const html = await readFile(join(folder, "index.html"), "utf8");
-	const entries = await readdir(folder, {
-		recursive: true,
-		withFileTypes: true,
-	});
-	const files = new Map<string, Buffer>();
-	for (const entry of entries) {
-		if (!entry.isFile()) continue;
-		const path = join(entry.parentPath, entry.name).slice(join(folder, "/").length);
-		if (path !== "round.json") files.set(path, await readFile(join(folder, path)));
+async function readItem(given: string) {
+	const folder = resolve(given);
+	const json = async (path: string) => JSON.parse(await readFile(join(folder, path), "utf8"));
+	const problems: string[] = [];
+	const item = Item.safeParse(await json("item.json"));
+	const type = ItemType.safeParse(await json("../type.json"));
+	if (!item.success) problems.push(z.prettifyError(item.error));
+	if (!type.success) problems.push(`type.json: ${z.prettifyError(type.error)}`);
+	const slugs = { type: basename(dirname(folder)), id: basename(folder) };
+	for (const slug of Object.values(slugs)) {
+		if (!Slug.safeParse(slug).success) problems.push(`"${slug}" can't be part of an address`);
 	}
-	const problems = pageProblems(round, html);
-	for (const path of filesNamedBy(round)) {
-		if (!files.has(path)) problems.push(`${path} is missing`);
+	const files = new Map<string, { path: string; bytes: Buffer }>();
+	const hashes: Record<string, string> = {};
+	for (const path of item.success ? filesNamedBy(item.data) : []) {
+		const bytes = await readFile(join(folder, path)).catch(() => null);
+		if (!bytes) problems.push(`${path} is missing`);
+		else if (bytes.length > MAX_BYTES) problems.push(`${path} is larger than 40 MB`);
+		else {
+			const hash = createHash("sha256").update(bytes).digest("hex");
+			hashes[path] = hash;
+			files.set(hash, { path, bytes });
+		}
 	}
-	if (problems.length > 0) throw new Error(`${folder}\n${problems.join("\n")}`);
-	return { round, type, files };
+	if (!item.success || !type.success || problems.length > 0) {
+		throw new Error(`${given}\n  ${problems.join("\n  ")}`);
+	}
+	return { ...slugs, item: item.data, about: type.data, hashes, files };
 }
 
 const Published = z.union([
@@ -60,38 +70,54 @@ const Published = z.union([
 ]);
 
 async function publish(folder: string) {
-	const { round, type, files } = await readRound(folder);
-	const byHash = new Map<string, { path: string; bytes: Buffer }>();
-	const list = [...files].map(([path, bytes]) => {
-		const hash = createHash("sha256").update(bytes).digest("hex");
-		byHash.set(hash, { path, bytes });
-		return { path, hash };
-	});
-	const body = JSON.stringify({ type, round, files: list });
-	const put = async () => Published.parse(await call("/rounds", { method: "PUT", body }));
+	const { type, id, item, about, hashes, files } = await readItem(folder);
+	const body = JSON.stringify({ about, item, files: hashes });
+	const put = async () =>
+		Published.parse(await call(`/items/${type}/${id}`, { method: "PUT", body }));
 	let result = await put();
 	if ("missing" in result) {
-		const waiting = [...result.missing];
-		const upload = async () => {
-			for (let hash = waiting.pop(); hash; hash = waiting.pop()) {
-				const file = byHash.get(hash);
-				if (!file) throw new Error(`The site asked for an unknown file: ${hash}`);
-				await call(`/files/${hash}?path=${encodeURIComponent(file.path)}`, {
-					method: "PUT",
-					body: new Uint8Array(file.bytes),
-				});
-			}
-		};
-		await Promise.all(Array.from({ length: 6 }, upload));
+		await inParallel(result.missing, 4, async (hash) => {
+			const file = files.get(hash);
+			if (!file) throw new Error(`The site asked for an unknown file: ${hash}`);
+			await call(`/files/${hash}?path=${encodeURIComponent(file.path)}`, {
+				method: "PUT",
+				body: new Uint8Array(file.bytes),
+			});
+		});
 		result = await put();
 	}
 	if ("missing" in result) throw new Error(`${folder}: some files did not arrive`);
-	console.log(result.url);
+	return result.url;
+}
+
+async function inParallel<T>(list: T[], workers: number, work: (one: T) => Promise<void>) {
+	const waiting = [...list].reverse();
+	const next = async () => {
+		for (let one = waiting.pop(); one !== undefined; one = waiting.pop()) await work(one);
+	};
+	await Promise.all(Array.from({ length: workers }, next));
+}
+
+/** Goes on after a problem, so one bad item doesn't hide the others. */
+async function forEachFolder(
+	folders: string[],
+	workers: number,
+	work: (f: string) => Promise<void>,
+) {
+	let failed = 0;
+	await inParallel(folders, workers, async (folder) => {
+		await work(folder).catch((error: Error) => {
+			failed++;
+			console.error(error.message);
+		});
+	});
+	console.log(`${folders.length - failed} of ${folders.length} ready`);
+	if (failed > 0) process.exitCode = 1;
 }
 
 const { positionals, values } = parseArgs({
 	allowPositionals: true,
-	options: { summary: { type: "string" }, next: { type: "string" } },
+	options: { summary: { type: "string" } },
 });
 const [command, ...rest] = positionals;
 const [first] = rest;
@@ -100,12 +126,11 @@ const progress = (body: object) =>
 	call(`/batches/${first}`, { method: "POST", body: JSON.stringify(body) });
 
 if (command === "check" && first) {
-	for (const folder of rest) {
-		const { round, files } = await readRound(folder);
-		console.log(`${folder}: ready, ${round.questions.length} questions, ${files.size} files`);
-	}
+	await forEachFolder(rest, 8, async (folder) => {
+		await readItem(folder);
+	});
 } else if (command === "publish" && first) {
-	for (const folder of rest) await publish(folder);
+	await forEachFolder(rest, 4, async (folder) => console.log(await publish(folder)));
 } else if (command === "batches") {
 	show(await call("/batches"));
 } else if (command === "batch" && first) {
@@ -113,13 +138,7 @@ if (command === "check" && first) {
 } else if (command === "start" && first) {
 	show(await progress({ state: "started" }));
 } else if (command === "done" && first && values.summary) {
-	show(
-		await progress({
-			state: "done",
-			summary: values.summary,
-			next: values.next,
-		}),
-	);
+	show(await progress({ state: "done", summary: values.summary }));
 } else if (command === "results" && first) {
 	show(await call(`/results/${first}`));
 } else {

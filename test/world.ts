@@ -6,9 +6,10 @@ import {
 import { env } from "cloudflare:workers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { vi } from "vitest";
+import type { Answer, Details } from "../src/feedback.ts";
+import type { Item } from "../src/format.ts";
 import worker from "../src/index.ts";
 import { sha256 } from "../src/people.ts";
-import type { Round } from "../src/round.ts";
 
 type Sent = { to: string; subject: string; text: string };
 
@@ -17,22 +18,24 @@ const OPTIONS = [
 	{ value: "no", label: "Not for me", tone: "bad" as const },
 ];
 
-export const question = (id: string, extra: Partial<Round["questions"][number]> = {}) => ({
-	id,
-	label: `Design ${id}`,
-	image: `img/${id}.webp`,
-	media: [{ src: `img/${id}.webp`, alt: `The ${id} design` }],
-	options: OPTIONS,
-	picks: [],
+/** An item with this many versions, called v1, v2 and so on. */
+export const item = (title: string, versions = 1, extra: Partial<Item> = {}): Item => ({
+	title,
+	kind: "Shirt",
+	isOnSale: false,
+	ownerNote: "",
+	versions: Array.from({ length: versions }, (_, at) => ({
+		id: `v${at + 1}`,
+		made: `2026-12-0${at + 1}`,
+		about: "",
+		details: "",
+		media: [{ src: `v${at + 1}/1.webp`, alt: `${title}, version ${at + 1}` }],
+		picks: [],
+		picksLabel: "Tap your favorites",
+		...(at > 0 && { changed: `What changed in v${at + 1}`, why: `Why v${at + 1} changed` }),
+	})),
 	...extra,
 });
-
-export const revision = (id: string, revises: string) =>
-	question(id, {
-		revises,
-		changed: `What changed in ${id}`,
-		why: `Why ${id} changed`,
-	});
 
 const signing = await generateKeyPair("RS256", { extractable: true });
 const stranger = await generateKeyPair("RS256");
@@ -56,7 +59,7 @@ export const tokens = {
 /** One running site with its outside world: email, Turnstile, Access and Poppy. */
 export function openWorld() {
 	const mails: Sent[] = [];
-	const hooks: { batch: string; round: string }[] = [];
+	const hooks: { batch: string; type: string }[] = [];
 	const outside = { poppyAnswers: true, isHuman: true, afterMail: async () => {} };
 	const bindings = {
 		...env,
@@ -112,29 +115,32 @@ export function openWorld() {
 			if (set) cookie = set.split(";")[0] ?? "";
 			return response;
 		};
+		const post = async (type: string, body: object) => {
+			const response = await go(`/api/feedback/${type}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			return { status: response.status, ...(await response.json<{ error?: string }>()) };
+		};
 		return {
 			go,
-			round: async (path: string) => (await go(`/api/round/${path}`)).json<RoundJson>(),
-			submit: async (path: string, given: Partial<Given> = {}) => {
-				const response = await go(`/api/round/${path}`, {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({
+			items: async (type = "merch") => (await go(`/api/items/${type}`)).json<Page>(),
+			/** Answers for the first time, which also says who is answering. */
+			submit: async (answers: Answers, details: Partial<Details> = {}, type = "merch") =>
+				post(type, {
+					answers,
+					details: {
 						name: "Sam",
 						email: "sam@example.com",
 						updates: false,
 						mayTakePart: true,
-						note: "",
-						answers: {},
 						turnstile: "token",
-						...given,
-					}),
-				});
-				return {
-					status: response.status,
-					...(await response.json<{ error?: string }>()),
-				};
-			},
+						...details,
+					},
+				}),
+			/** Answers like someone the site already knows. */
+			answer: async (answers: Answers) => post("merch", { answers }),
 			open: async (link: string) => go(link, { method: "POST" }),
 		};
 	}
@@ -161,64 +167,62 @@ export function openWorld() {
 			}),
 		);
 
-	async function publish(slug: string, questions: ReturnType<typeof question>[], type = "merch") {
-		const round = {
-			type,
-			slug,
-			title: `Title of ${slug}`,
-			description: "Tell us what you think.",
-			cover: "img/cover.webp",
-			made: "2026-12-22",
-			questions,
-		};
-		const paths = ["index.html", "img/cover.webp", ...questions.map((q) => q.image)];
-		const files = await Promise.all(
-			[...new Set(paths)].map(async (path) => {
-				const text = `${slug} ${path}`;
-				const bytes = new TextEncoder().encode(text);
-				return { path, bytes, hash: await sha256(text) };
-			}),
+	/** Publishes an item the way the tool does: say what it needs, add what is missing, try again. */
+	async function publish(slug: string, work: Item, type = "merch") {
+		const paths = work.versions.flatMap(({ media }) =>
+			media.flatMap(({ src, poster }) => (poster ? [src, poster] : [src])),
 		);
+		const texts = new Map(paths.map((path) => [path, `${slug} ${path}`]));
+		const files = Object.fromEntries(
+			await Promise.all(
+				[...texts].map(async ([path, text]) => [path, await sha256(text)] as const),
+			),
+		);
+		const about = {
+			title: "Merch",
+			description: "Shirts and more.",
+			position: 1,
+			options: OPTIONS,
+		};
 		const put = () =>
-			agent("/rounds", {
+			agent(`/items/${type}/${slug}`, {
 				method: "PUT",
-				body: JSON.stringify({
-					type: { title: "Merch", description: "Shirts and more." },
-					round,
-					files: files.map(({ path, hash }) => ({ path, hash })),
-				}),
+				body: JSON.stringify({ about, item: work, files }),
 			});
 		const first = await put();
-		if (!first.ok) return first;
-		const { missing } = await first.clone().json<{ missing?: string[] }>();
-		if (!missing) return first;
-		for (const file of files.filter(({ hash }) => missing.includes(hash))) {
-			await agent(`/files/${file.hash}?path=${file.path}`, {
-				method: "PUT",
-				body: file.bytes,
-			});
+		const { missing = [] } = await first.clone().json<{ missing?: string[] }>();
+		if (missing.length === 0) return first;
+		for (const [path, text] of texts) {
+			await agent(`/files/${files[path]}?path=${path}`, { method: "PUT", body: text });
 		}
 		return put();
 	}
 
-	const idOf = async (slug: string) =>
-		(await env.DB.prepare("SELECT id FROM rounds WHERE slug = ?").bind(slug).first<number>("id")) ??
-		0;
+	const show = async (visibility: string, slugs: string[], type = "merch") =>
+		dash(`/works/${type}/visibility`, { visibility, item: slugs });
 
-	const show = async (slug: string, visibility: string) =>
-		dash(`/rounds/${await idOf(slug)}`, { visibility, open: "on" });
+	/** Makes an invitation in the dashboard and returns its link. */
+	async function invite(given: { name: string; email?: string; send?: string }) {
+		const page = await (await dash("/people/invite", given)).text();
+		return { page, link: page.match(/https:\/\/feedback\.two\.gg\/in\/[\w-]+/)?.[0] ?? "" };
+	}
 
-	/** Rick opens the dashboard now and presses a button under the first response later. */
+	async function openAsRick() {
+		const rick = openDevice();
+		await rick.open((await dash("/review", {})).headers.get("location") ?? "");
+		return rick;
+	}
+
+	/** Rick opens the dashboard now and presses a button under the first person later. */
 	async function readFeedback() {
 		const page = await (await dash("/")).text();
-		const card = page.split("<form").find((form) => form.includes('action="/responses/')) ?? "";
+		const card = page.split("<form").find((form) => form.includes('action="/feedback"')) ?? "";
 		const valuesOf = (field: string) =>
 			[...card.matchAll(new RegExp(`name="${field}" value="([^"]*)"`, "g"))].map(
 				([, v]) => v ?? "",
 			);
-		const path = card.match(/action="([^"]*)"/)?.[1] ?? "/nothing-is-waiting";
 		return (action: string, given: { note?: string; keep?: string[] } = {}) =>
-			dash(path, { do: action, read: valuesOf("read"), keep: valuesOf("keep"), ...given });
+			dash("/feedback", { do: action, shown: valuesOf("shown"), keep: valuesOf("keep"), ...given });
 	}
 
 	const decide = async (action: string, given: { note?: string; keep?: string[] } = {}) =>
@@ -242,8 +246,9 @@ export function openWorld() {
 		dash,
 		agent,
 		publish,
-		idOf,
 		show,
+		invite,
+		openAsRick,
 		readFeedback,
 		decide,
 		tick,
@@ -251,32 +256,22 @@ export function openWorld() {
 	};
 }
 
-export type Given = {
-	name: string;
-	email: string;
-	updates: boolean;
-	mayTakePart: boolean;
-	note: string;
-	answers: Record<string, { value: string | null; picks: string[]; note: string }>;
-	turnstile: string;
-};
+type Answers = Record<string, Answer>;
 
-type RoundJson = {
+type Page = {
 	error?: string;
-	designs: {
+	items: {
 		id: string;
-		versions: {
-			ref: string;
-			name: string;
-			changed: string | null;
-			why: string | null;
-			image: string;
-		}[];
+		title: string;
+		visibility?: string;
+		said?: string;
+		versions: { ref: string; name: string; changed: string | null; media: { src: string }[] }[];
 	}[];
-	moved: { id: string; url: string }[];
-	mine: { answers: Given["answers"]; note: string; sent: boolean };
+	mine: Answers;
+	isReady: boolean;
 	me: { name: string; email: string; updates: boolean } | null;
 };
 
 export const love = { value: "love", picks: [], note: "" };
 export const no = { value: "no", picks: [], note: "" };
+export const nothing = { value: null, picks: [], note: "" };
