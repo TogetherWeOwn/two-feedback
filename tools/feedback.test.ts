@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-const TOOL = join(import.meta.dirname, "feedback.ts");
+const HERE = import.meta.dirname;
+const TOOL = join(HERE, "feedback.ts");
 
 /** What the site answers when the tool asks for the results of an item. */
 let published: string[] = [];
@@ -84,7 +86,7 @@ async function write(address: string, item: object, files: Record<string, string
 	}
 }
 
-async function run(command: string, address: string, { hasKey = true } = {}) {
+async function run(command: string, address: string, { hasKey = true, tool = TOOL } = {}) {
 	const keyFile = join(root, "key");
 	await writeFile(keyFile, "test-key");
 	const env = {
@@ -93,13 +95,27 @@ async function run(command: string, address: string, { hasKey = true } = {}) {
 		FEEDBACK_KEY_FILE: hasKey ? keyFile : "",
 	};
 	return new Promise<{ ok: boolean; said: string }>((resolve) => {
-		execFile("node", [TOOL, command, join(root, address)], { env }, (error, stdout, stderr) =>
+		execFile("node", [tool, command, join(root, address)], { env }, (error, stdout, stderr) =>
 			resolve({ ok: !error, said: stdout + stderr }),
 		);
 	});
 }
 
-const check = (address: string, given?: { hasKey: boolean }) => run("check", address, given);
+const check = (address: string, given?: { hasKey: boolean; tool?: string }) =>
+	run("check", address, given);
+
+/** The same tool with its own list of items from before the rules. */
+async function toolThatKnows(address: string) {
+	const tool = join(root, "repo/tools/feedback.ts");
+	await mkdir(dirname(tool), { recursive: true });
+	await copyFile(TOOL, tool);
+	for (const name of ["src", "node_modules"]) {
+		await symlink(join(HERE, "..", name), join(root, "repo", name));
+	}
+	const hash = createHash("sha256").update(address).digest("hex").slice(0, 16);
+	await writeFile(join(root, "repo/tools/published.txt"), `0000000000000000\n${hash}\n`);
+	return tool;
+}
 
 /** A 3D model with one named part, followed by its shapes. */
 function model(part: string) {
@@ -195,6 +211,31 @@ describe("an item the site already has", () => {
 		published = ["merch/lamp"];
 		await write("merch/lamp", work({ title: "The Other Bell" }));
 		expect(await check("merch/lamp")).toMatchObject({ ok: true });
+	});
+
+	it("from before the rules stays ready without a key, and the site isn't asked", async () => {
+		const given = { hasKey: false, tool: await toolThatKnows("merch/lamp") };
+		await write("merch/lamp", work({ title: "The Other Bell" }));
+		expect(await check("merch/lamp", given)).toMatchObject({ ok: true });
+		await write("merch/lamp", work({ surprise: 1 }));
+		expect(await check("merch/lamp", given)).toMatchObject({ ok: false });
+		expect(asked).toEqual([]);
+	});
+
+	it("doesn't excuse a new item without a key", async () => {
+		const given = { hasKey: false, tool: await toolThatKnows("merch/lamp") };
+		const broken: [string, object, string][] = [
+			["merch/new-lamp", work({ rebuild: made.rebuild }), "source"],
+			["merch/new-lamp", work({ source: made.source }), "rebuild"],
+			["merch/new-lamp", work({ ...made, title: "Bells" }), "Bells"],
+			["art/lamp", work(), "source"],
+		];
+		for (const [address, item, word] of broken) {
+			await write(address, item);
+			const { ok, said } = await check(address, given);
+			expect(ok).toBe(false);
+			expect(said).toContain(word);
+		}
 	});
 
 	it("still follows the item format", async () => {
