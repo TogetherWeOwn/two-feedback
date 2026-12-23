@@ -30,12 +30,19 @@ export const item = (title: string, versions = 1, extra: Partial<Item> = {}): It
 		about: "",
 		details: "",
 		media: [{ src: `v${at + 1}/1.webp`, alt: `${title}, version ${at + 1}` }],
+		productPhoto: false,
 		picks: [],
 		picksLabel: "Tap your favorites",
 		...(at > 0 && { changed: `What changed in v${at + 1}`, why: `Why v${at + 1} changed` }),
 	})),
 	...extra,
 });
+
+/** The same, with a real product photo of every version. */
+export const photos = (...given: Parameters<typeof item>): Item => {
+	const work = item(...given);
+	return { ...work, versions: work.versions.map((one) => ({ ...one, productPhoto: true })) };
+};
 
 const signing = await generateKeyPair("RS256", { extractable: true });
 const stranger = await generateKeyPair("RS256");
@@ -276,7 +283,13 @@ type Page = {
 		title: string;
 		visibility?: string;
 		said?: string;
-		versions: { ref: string; name: string; changed: string | null; media: MediaJson[] }[];
+		versions: {
+			ref: string;
+			name: string;
+			changed: string | null;
+			media: MediaJson[];
+			productPhoto: boolean;
+		}[];
 	}[];
 	mine: Answers;
 	hasPairs: boolean;

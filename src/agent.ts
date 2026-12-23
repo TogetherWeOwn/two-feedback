@@ -84,13 +84,14 @@ agent.put("/items/:type/:slug", async (c) => {
 		...item.versions.map((version, at) =>
 			DB.prepare(
 				`INSERT INTO versions (item_id, key, number, made, about, details, media, options, picks,
-					picks_label, changed, why, is_held)
-				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+					picks_label, changed, why, is_product_photo, is_held)
+				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
 					(SELECT visibility <> 'private' FROM items WHERE type = ?1 AND slug = ?2))
 				ON CONFLICT DO UPDATE SET number = excluded.number, made = excluded.made,
 					about = excluded.about, details = excluded.details, media = excluded.media,
 					options = excluded.options, picks = excluded.picks, picks_label = excluded.picks_label,
-					changed = excluded.changed, why = excluded.why`,
+					changed = excluded.changed, why = excluded.why,
+					is_product_photo = excluded.is_product_photo`,
 			).bind(
 				type,
 				slug,
@@ -112,6 +113,7 @@ agent.put("/items/:type/:slug", async (c) => {
 				version.picksLabel,
 				version.changed ?? null,
 				version.why ?? null,
+				Number(version.productPhoto),
 			),
 		),
 	]);

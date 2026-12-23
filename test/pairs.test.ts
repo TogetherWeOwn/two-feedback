@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The browser's files have no types.
 import { pairsIn, pickPair, readDrafts } from "../public/pairs.js";
-import { item, love, no, nothing, openWorld } from "./world.ts";
+import { item, love, no, nothing, openWorld, photos } from "./world.ts";
 
 const first = { ...love, value: "first" };
 const second = { ...love, value: "second" };
@@ -15,9 +15,9 @@ const SHIRTS = "fish/v2+lamp/v1";
 
 async function openShop() {
 	const world = openWorld();
-	await world.publish("fish", item("Fish", 2));
-	await world.publish("lamp", item("Lamp"));
-	await world.publish("mug", item("Mug", 1, { kind: "Mug" }));
+	await world.publish("fish", photos("Fish", 2));
+	await world.publish("lamp", photos("Lamp"));
+	await world.publish("mug", photos("Mug", 1, { kind: "Mug" }));
 	await world.show("public", ["fish", "lamp", "mug"]);
 	await world.dash("/settings", { emails: "on" });
 	return world;
@@ -89,7 +89,7 @@ describe("which one would you buy", () => {
 
 	it("refuses a pair that makes no sense", async () => {
 		const world = await openShop();
-		await world.publish("robot", item("Robot", 2), "art");
+		await world.publish("robot", photos("Robot", 2), "art");
 		await world.show("public", ["robot"], "art");
 		const sam = await openFor(world, "Sam");
 		const refused = {
@@ -114,6 +114,42 @@ describe("which one would you buy", () => {
 		]);
 	});
 
+	it("compares only real product photos, and publishing again can change which those are", async () => {
+		const world = await openShop();
+		await world.publish("fish", item("Fish", 2));
+		const sam = await openFor(world, "Sam");
+		const marks = async () =>
+			(await sam.items()).items
+				.find(({ id }) => id === "fish")
+				?.versions.map(({ productPhoto }) => productPhoto);
+		const both = async () => [
+			(await sam.answer({ [VERSIONS]: first })).status,
+			(await sam.answer({ [SHIRTS]: first })).status,
+		];
+		expect(await marks()).toEqual([false, false]);
+		expect(await both()).toEqual([409, 409]);
+		expect((await sam.answer({ "fish/v1": no, "fish/v2": love })).status).toBe(200);
+		const ordinary = { "fish/v1": no, "fish/v2": love };
+
+		await world.publish("fish", photos("Fish", 2));
+		expect(await marks()).toEqual([true, true]);
+		expect(await both()).toEqual([200, 200]);
+		const all = { ...ordinary, [VERSIONS]: first, [SHIRTS]: first };
+		expect((await sam.items()).mine).toEqual(all);
+
+		// Only the first version loses its photo.
+		const [v1, v2] = photos("Fish", 2).versions;
+		if (!v1 || !v2) throw new Error("The fish has two versions");
+		const mixed = { ...item("Fish"), versions: [{ ...v1, productPhoto: false }, v2] };
+		await world.publish("fish", mixed);
+		expect(await marks()).toEqual([true, false]);
+		expect(await both()).toEqual([409, 200]);
+		expect((await sam.items()).mine).toEqual({ ...ordinary, [SHIRTS]: first });
+
+		await world.publish("fish", photos("Fish", 2));
+		expect((await sam.items()).mine).toEqual(all);
+	});
+
 	it("never names something hidden, on either side", async () => {
 		const world = await openShop();
 		const sam = await openFor(world, "Sam");
@@ -127,7 +163,7 @@ describe("which one would you buy", () => {
 		expect((await sam.items()).mine).toEqual({ [SHIRTS]: first });
 
 		// Rick can compare a version that only Rick can see. A guest can't.
-		await world.publish("lamp", item("Lamp", 2));
+		await world.publish("lamp", photos("Lamp", 2));
 		const rick = await world.openAsRick();
 		expect((await rick.answer({ "lamp/v1+lamp/v2": second })).status).toBe(200);
 		expect((await rick.items()).mine).toEqual({ "lamp/v1+lamp/v2": second });
@@ -246,10 +282,10 @@ describe("which one would you buy", () => {
 		const world = await openShop();
 		const sam = await openFor(world, "Sam");
 		await sam.answer({ [VERSIONS]: first });
-		expect((await world.publish("fish", item("Fish", 1))).status).toBe(409);
+		expect((await world.publish("fish", photos("Fish", 1))).status).toBe(409);
 		await sam.go("/you/delete", { method: "POST" });
 		expect(await rows()).toEqual([]);
-		expect((await world.publish("fish", item("Fish", 1))).status).toBe(200);
+		expect((await world.publish("fish", photos("Fish", 1))).status).toBe(200);
 	});
 });
 
@@ -289,19 +325,15 @@ describe("reasons", () => {
 });
 
 describe("the pairs a page asks about", () => {
-	const version = (id: number, ref: string, cover: string | null = "x.webp") => ({
-		id,
-		ref,
-		cover,
-	});
+	const version = (id: number, ref: string, productPhoto = true) => ({ id, ref, productPhoto });
 	const items = [
 		{
 			kind: "Shirt",
 			versions: [version(9, "fish/v3"), version(2, "fish/v2"), version(1, "fish/v1")],
 		},
 		{ kind: "Shirt", versions: [version(3, "lamp/v1")] },
-		{ kind: "Shirt", versions: [version(4, "song/v1", null)] },
-		{ kind: "Mug", versions: [version(5, "mug/v1")] },
+		{ kind: "Shirt", versions: [version(4, "drawing/v1", false)] },
+		{ kind: "Mug", versions: [version(5, "mug/v1"), version(6, "mug/v0", false)] },
 	];
 	type Pair = { ref: string; sides: { choice: string; version: { ref: string } }[] };
 
@@ -328,18 +360,25 @@ describe("the pairs a page asks about", () => {
 
 	it("keep the drafts that are still good, also from before reasons", () => {
 		const old = { value: "love", picks: [], note: "Nice" };
-		const good = { "fish/v1": old, "fish/v1+fish/v3": first, "fish/v2+lamp/v1": neither };
+		const good = {
+			"fish/v1": old,
+			"drawing/v1": love,
+			"fish/v1+fish/v3": first,
+			"fish/v2+lamp/v1": neither,
+		};
 		const bad = {
 			"gone/v1": love,
 			"fish/v1+gone/v1": first,
 			"gone/v1+lamp/v1": first,
 			"lamp/v1+mug/v1": first,
+			"lamp/v1+drawing/v1": first,
+			"mug/v1+mug/v0": first,
 		};
 		expect(readDrafts({ ...good, ...bad }, items, true)).toEqual({
 			...good,
 			"fish/v1": { ...old, reasons: [] },
 		});
-		expect(Object.keys(readDrafts(good, items, false))).toEqual(["fish/v1"]);
+		expect(Object.keys(readDrafts(good, items, false))).toEqual(["fish/v1", "drawing/v1"]);
 		expect(readDrafts(undefined, items, true)).toEqual({});
 	});
 });
@@ -361,7 +400,9 @@ it("keeps the answers from before pairs", async () => {
 		].map((sql) => env.DB.prepare(sql)),
 	);
 	await applyD1Migrations(env.DB, env.MIGRATIONS);
-	expect(await results(openWorld())).toMatchObject({
+	const world = openWorld();
+	expect((await world.openDevice().items()).items[0]?.versions[0]?.productPhoto).toBe(false);
+	expect(await results(world)).toMatchObject({
 		items: [{ versions: [{ answers: [{ picks: ["Teeth"], note: "Nice", reasons: [] }] }] }],
 	});
 });

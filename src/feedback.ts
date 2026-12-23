@@ -73,6 +73,8 @@ export function matchAnswers(items: Item[], given: Record<string, Answer>) {
 			const canPair =
 				hasPairs(first.item.type) &&
 				first.item.kind === second.item.kind &&
+				first.version.isProductPhoto &&
+				second.version.isProductPhoto &&
 				first.version.id < second.version.id;
 			if (!canPair || picks.length > 0 || note) return null;
 		}
@@ -202,19 +204,21 @@ export const isMine = (viewer: Viewer) => [viewer.person?.id ?? 0, viewer.sessio
 
 /**
  * What this viewer already said about the items of one type that they may still open. A pair is left
- * out when either side is hidden from them.
+ * out when either side is hidden from them or isn't a product photo anymore.
  */
 export async function answersOf(db: D1Database, viewer: Viewer, type: string) {
 	const { results } = await db
 		.prepare(
 			`WITH open AS (
-				SELECT v.id, i.slug || '/' || v.key AS ref FROM versions v JOIN items i ON i.id = v.item_id
+				SELECT v.id, i.slug || '/' || v.key AS ref, v.is_product_photo
+				FROM versions v JOIN items i ON i.id = v.item_id
 				WHERE i.type = ?3 AND v.is_held <= ?5
 				AND i.visibility IN (SELECT value FROM json_each(?4))
 			)
 			SELECT v.ref || COALESCE('+' || o.ref, '') AS ref, f.value, f.picks, f.note, f.reasons
 			FROM feedback f JOIN open v ON v.id = f.version_id LEFT JOIN open o ON o.id = f.opponent_id
-			WHERE ${MINE} AND (f.opponent_id IS NULL OR o.id IS NOT NULL) ORDER BY f.updated_at`,
+			WHERE ${MINE} AND (f.opponent_id IS NULL OR (v.is_product_photo = 1 AND o.is_product_photo = 1))
+			ORDER BY f.updated_at`,
 		)
 		.bind(...isMine(viewer), type, mayOpen(viewer), viewer.person?.is_owner ?? 0)
 		.all<{ ref: string; value: string | null; picks: string; note: string; reasons: string }>();

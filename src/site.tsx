@@ -567,6 +567,7 @@ const versionJson = (item: Item, version: Version) => ({
 	details: version.details,
 	media: mediaOf(version),
 	cover: coverOf(version),
+	productPhoto: version.isProductPhoto,
 	options: version.options,
 	picks: version.picks,
 	picksLabel: version.picksLabel,

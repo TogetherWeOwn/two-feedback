@@ -14,11 +14,14 @@ function makePair(a, b) {
 	};
 }
 
-/** Two groups of pairs: versions of one item, and the newest versions of items of one kind. */
+/**
+ * Two groups of pairs: versions of one item, and the newest versions of items of one kind. Both sides
+ * are real product photos, so people compare the designs and not the kind of picture.
+ */
 export function pairsIn(items) {
 	const eachPair = (all) => {
-		const seen = all.filter(({ version }) => version.cover);
-		return seen.flatMap((a, at) => seen.slice(at + 1).map((b) => makePair(a, b)));
+		const photos = all.filter(({ version }) => version.productPhoto);
+		return photos.flatMap((a, at) => photos.slice(at + 1).map((b) => makePair(a, b)));
 	};
 	const kinds = Map.groupBy(items, ({ kind }) => kind);
 	return [
@@ -39,16 +42,20 @@ export function pickPair(groups, isOpen) {
 }
 
 function canAnswer(ref, items, hasPairs) {
-	const named = ref
-		.split("+")
-		.map((one) => items.find(({ versions }) => versions.some((version) => version.ref === one)));
-	if (named.includes(undefined)) return false;
-	return named.length === 1 || (hasPairs && named[0].kind === named[1].kind);
+	const sides = ref.split("+").map((one) => {
+		const item = items.find(({ versions }) => versions.some((version) => version.ref === one));
+		return item && { ...item.versions.find((version) => version.ref === one), kind: item.kind };
+	});
+	if (sides.includes(undefined)) return false;
+	if (sides.length === 1) return true;
+	return (
+		hasPairs && sides[0].kind === sides[1].kind && sides.every(({ productPhoto }) => productPhoto)
+	);
 }
 
 /**
- * The unsent answers this browser kept, without those about something hidden now or a pair of two
- * kinds. The site would refuse everything sent with them. Drafts from before reasons get none.
+ * The unsent answers this browser kept, without those about something hidden now or a pair the site
+ * doesn't take. The site would refuse everything sent with them. Drafts from before reasons get none.
  */
 export function readDrafts(saved, items, hasPairs) {
 	return Object.fromEntries(
