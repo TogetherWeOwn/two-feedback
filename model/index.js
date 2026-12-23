@@ -26,6 +26,10 @@ const TURN = (2 * Math.PI) / 24_000;
 function measure(meshes, most) {
 	const box = new Box3();
 	const point = new Vector3();
+	// A pose hides a part by shrinking it to almost nothing. It has no size then, unless it's all there is.
+	const isGone = (node) => node !== null && (node.scale.x < 2e-4 || isGone(node.parent));
+	const visible = meshes.filter((mesh) => !isGone(mesh));
+	if (visible.length > 0) meshes = visible;
 	const all = meshes.reduce((sum, { geometry }) => sum + geometry.attributes.position.count, 0);
 	const step = Math.ceil(all / most);
 	for (const mesh of meshes) {
