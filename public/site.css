@@ -654,6 +654,192 @@ button.opens > .flag {
 	background: #fff;
 }
 
+/* A 3D model. Its buttons are beside it, and on an upright phone under it, but never on top of it. */
+.model {
+	display: grid;
+	grid-template-rows: minmax(0, 1fr) auto;
+	min-height: 0;
+	background: var(--page);
+}
+
+.model .viewer-stage {
+	background: #26201d;
+	cursor: grab;
+}
+
+.model .viewer-stage:active {
+	cursor: grabbing;
+}
+
+.model .viewer-stage.light {
+	background: #f4f2ee;
+}
+
+.model canvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.model canvas:focus-visible {
+	outline-offset: -3px;
+}
+
+.model > .model-wait {
+	grid-row: 1 / -1;
+	grid-column: 1 / -1;
+	cursor: default;
+}
+
+.model-wait > img {
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	opacity: 0.35;
+}
+
+.model-note {
+	position: absolute;
+	inset: auto 12px 20px;
+	display: grid;
+	gap: 12px;
+	justify-items: center;
+	width: min(420px, calc(100% - 24px));
+	margin: 0 auto;
+	padding: 16px 20px;
+	border-radius: 12px;
+	background: var(--page);
+	text-align: center;
+}
+
+.model-note p {
+	margin: 0;
+}
+
+.model-note button {
+	justify-self: center;
+}
+
+.model-panel {
+	display: grid;
+	gap: 6px;
+	align-content: start;
+	max-height: 56dvh;
+	padding: 0 12px calc(8px + env(safe-area-inset-bottom));
+	overflow-y: auto;
+	border-top: 1px solid var(--line);
+}
+
+.model-panel button {
+	flex: none;
+	padding: 6px 12px;
+	font-size: 0.95rem;
+}
+
+.model-tools {
+	position: sticky;
+	z-index: 1;
+	top: 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 8px 0 2px;
+	background: var(--page);
+}
+
+.model-opens {
+	margin-left: auto;
+}
+
+.model-group {
+	display: grid;
+	grid-template-columns: 3.6rem minmax(0, 1fr);
+	gap: 8px;
+	align-items: center;
+}
+
+.model-more .model-group {
+	grid-template-columns: 5.4rem minmax(0, 1fr);
+}
+
+.model-group > span {
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+
+/* One line that slides sideways, so the buttons leave room for the model. */
+.model-choices {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	padding: 3px;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.model-choices p {
+	margin: 0;
+	color: var(--muted);
+	font-size: 0.95rem;
+}
+
+.model-more .model-choices {
+	flex-wrap: wrap;
+}
+
+.model-choices input {
+	flex: 1 0 200px;
+	min-height: 36px;
+	padding: 0;
+	border: 0;
+	background: none;
+	accent-color: var(--accent);
+}
+
+.model-more {
+	display: none;
+	gap: 6px;
+}
+
+.model-more.open {
+	display: grid;
+}
+
+@media (min-width: 760px), (orientation: landscape) {
+	.model {
+		grid-template-rows: minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr) clamp(230px, 27vw, 330px);
+	}
+
+	.model-panel {
+		gap: 14px;
+		max-height: none;
+		border-top: 0;
+		border-left: 1px solid var(--line);
+	}
+
+	.model-opens {
+		display: none;
+	}
+
+	.model-more {
+		display: grid;
+		gap: 14px;
+	}
+
+	.model-panel .model-group {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 4px;
+	}
+
+	.model-choices {
+		flex-wrap: wrap;
+		overflow: visible;
+	}
+}
+
 .viewer button[aria-pressed="true"] {
 	border-color: var(--accent);
 }

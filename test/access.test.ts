@@ -160,6 +160,37 @@ describe("files", () => {
 		expect((await device.go(full)).status).toBe(404);
 	});
 
+	it("opens a 3D model with its poster, and closes it together with its item", async () => {
+		const { world, device, address } = await openFile("v1/model.glb");
+		const [file] = (await device.items()).items[0]?.versions[0]?.media ?? [];
+		expect(file).toMatchObject({ kind: "model", poster: expect.stringContaining("-poster.webp") });
+		const model = await device.go(address);
+		expect(await model.text()).toBe("fish v1/model.glb");
+		expect(model.headers.get("content-type")).toBe("model/gltf-binary");
+		// The viewer shows how much of a large model is here.
+		expect(model.headers.get("content-length")).toBe(String("fish v1/model.glb".length));
+		await world.show("private", ["fish"]);
+		expect((await device.go(address)).status).toBe(404);
+		expect((await device.go(file?.poster ?? "")).status).toBe(404);
+	});
+
+	it("doesn't take a 3D model without a poster", async () => {
+		const world = openWorld();
+		const work = item("Fish");
+		const [version] = work.versions;
+		if (version) version.media = [{ src: "v1/model.glb", alt: "A fish in 3D" }];
+		expect((await world.publish("fish", work)).status).toBe(400);
+	});
+
+	it("keeps the pages with 3D models as closed as before", async () => {
+		const { world, device } = await openFile("v1/model.glb");
+		for (const page of [await device.go("/merch/fish"), await world.dash("/works/merch/fish")]) {
+			const policy = page.headers.get("content-security-policy");
+			expect(policy).toContain("default-src 'self'");
+			expect(policy).not.toMatch(/blob:|data:|unsafe-eval|script-src[^;]*unsafe|(img|connect)-src/);
+		}
+	});
+
 	it("keeps a page people can play with away from our cookies and the network", async () => {
 		const { device, address } = await openFile("v1/play.html");
 		const policy = (await device.go(address)).headers.get("content-security-policy");

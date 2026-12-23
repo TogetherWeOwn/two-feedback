@@ -22,4 +22,6 @@ A new item is private until Rick opens it. Publish the same folder again to chan
 
 Run `pnpm install` and `pnpm check`. A merge to `main` updates the database and deploys.
 
+The 3D viewer is in `model/`. `wrangler dev` and `wrangler deploy` bundle it with three.js into `public/model.js`, which isn't in the repository.
+
 `TURNSTILE_SECRET` and `POPPY_WEBHOOK` are Worker secrets. The other settings are in `wrangler.jsonc`.

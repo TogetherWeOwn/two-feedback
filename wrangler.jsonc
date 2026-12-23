@@ -16,6 +16,8 @@
 		{ "pattern": "feedback-admin.two.gg", "custom_domain": true }
 	],
 	"assets": { "directory": "./public" },
+	// The 3D viewer and three.js, in one file that loads only when someone opens a model.
+	"build": { "command": "pnpm bundle", "watch_dir": "model" },
 	"d1_databases": [
 		{
 			"binding": "DB",
