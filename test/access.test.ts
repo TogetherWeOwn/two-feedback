@@ -97,8 +97,13 @@ describe("files", () => {
 
 	it("opens a file only for people who can see its item", async () => {
 		const { world, device, address } = await openFile();
-		expect((await device.go(address)).status).toBe(200);
+		const seen = await device.go(address);
+		expect(seen.status).toBe(200);
+		expect(seen.headers.get("cache-control")).toBe("private, no-cache");
+		const askAgain = { headers: { "if-none-match": seen.headers.get("etag") ?? "" } };
+		expect((await device.go(address, askAgain)).status).toBe(304);
 		await world.show("private", ["fish"]);
+		expect((await device.go(address, askAgain)).status).toBe(404);
 		expect((await device.go(address)).status).toBe(404);
 		expect((await (await world.openAsRick()).go(address)).status).toBe(200);
 		expect((await world.dash(address)).status).toBe(200);

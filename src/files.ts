@@ -36,7 +36,8 @@ export async function sendMedia(c: Context<{ Bindings: Env }>, viewer: Viewer | 
 		"content-type": file.type,
 		etag: object.httpEtag,
 		"accept-ranges": "bytes",
-		"cache-control": "private, max-age=604800",
+		// A browser asks every time, so a file closes for everyone at once when Rick hides its item.
+		"cache-control": "private, no-cache",
 		"content-security-policy": file.type.startsWith("text/html") ? PLAY_POLICY : FILE_POLICY,
 	});
 	if (!("body" in object)) return new Response(null, { status: 304, headers });

@@ -160,7 +160,7 @@ export function versionName(item: Item, version: Version) {
 
 const ending = (path: string) => path.slice(path.lastIndexOf("."));
 
-/** Where a version's files are. The end of the address changes with the file, so browsers can keep it. */
+/** Where a version's files are. The end of the address changes with the file, so nobody sees an old one. */
 export function mediaOf(version: Pick<Version, "id" | "media">) {
 	return version.media.map((file, at) => {
 		const base = `/media/${version.id}/${at}`;
