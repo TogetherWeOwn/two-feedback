@@ -1,15 +1,36 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import type { Product } from "./catalog.ts";
+import { catalogOf } from "./catalog.ts";
 import { type Vote, votesOn } from "./feedback.ts";
 import { contentType, filesNamedBy, Item, ItemType, Slug } from "./format.ts";
 import { hideDetails } from "./hide.ts";
-import { itemsOf, OWNER, type Item as Shown, type Version, versionsOf } from "./items.ts";
+import { interestResults } from "./interest.ts";
+import {
+	currentVersions,
+	itemsOf,
+	OWNER,
+	type Item as Shown,
+	type Version,
+	versionsOf,
+} from "./items.ts";
 import { sha256 } from "./people.ts";
 
 /** What Poppy uses: publishing items and working through approved feedback. */
 export const agent = new Hono<{ Bindings: Env }>();
 
-const RESERVED = ["agent", "api", "fonts", "in", "media", "privacy", "sign-in", "stop", "you"];
+const RESERVED = [
+	"agent",
+	"api",
+	"catalog-images",
+	"fonts",
+	"in",
+	"media",
+	"privacy",
+	"sign-in",
+	"stop",
+	"you",
+];
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 
@@ -38,6 +59,8 @@ agent.put("/items/:type/:slug", async (c) => {
 	const parsed = Publish.safeParse(await c.req.json().catch(() => null));
 	if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
 	const { about, item, files } = parsed.data;
+	if (type !== "merch" && item.versions.some((v) => v.productKind !== undefined))
+		return c.json({ error: "Only merch has product kinds" }, 400);
 	const absent = filesNamedBy(item).filter((path) => !files[path]);
 	if (absent.length > 0) return c.json({ error: `Missing files: ${absent.join(", ")}` }, 400);
 
@@ -84,14 +107,14 @@ agent.put("/items/:type/:slug", async (c) => {
 		...item.versions.map((version, at) =>
 			DB.prepare(
 				`INSERT INTO versions (item_id, key, number, made, about, details, media, options, picks,
-					picks_label, changed, why, is_product_photo, is_held)
-				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+					picks_label, changed, why, is_product_photo, product_kind, is_held)
+				VALUES ((${stored}), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
 					(SELECT visibility <> 'private' FROM items WHERE type = ?1 AND slug = ?2))
 				ON CONFLICT DO UPDATE SET number = excluded.number, made = excluded.made,
 					about = excluded.about, details = excluded.details, media = excluded.media,
 					options = excluded.options, picks = excluded.picks, picks_label = excluded.picks_label,
 					changed = excluded.changed, why = excluded.why,
-					is_product_photo = excluded.is_product_photo`,
+					is_product_photo = excluded.is_product_photo, product_kind = excluded.product_kind`,
 			).bind(
 				type,
 				slug,
@@ -114,6 +137,7 @@ agent.put("/items/:type/:slug", async (c) => {
 				version.changed ?? null,
 				version.why ?? null,
 				Number(version.productPhoto),
+				version.productKind ?? null,
 			),
 		),
 	]);
@@ -123,6 +147,25 @@ agent.put("/items/:type/:slug", async (c) => {
 		.bind(type, slug)
 		.first();
 	return c.json({ url: `${SITE_URL}/${type}/${slug}`, isHeld: isHeld !== null });
+});
+
+/** Metadata-only labeling of published versions. Never republishes content or changes visibility. */
+agent.patch("/items/:type/:slug/products", async (c) => {
+	if (c.req.param("type") !== "merch") return c.json({ error: "Only merch has products" }, 400);
+	const labels = z
+		.record(Slug, z.string().trim().min(1).max(40))
+		.safeParse(await c.req.json().catch(() => null));
+	if (!labels.success) return c.json({ error: "Give version keys and product kinds" }, 400);
+	const [item] = await itemsOf(c.env.DB, OWNER, "merch", c.req.param("slug"));
+	if (!item) return c.notFound();
+	if (Object.keys(labels.data).some((key) => !versionsOf(item).some((v) => v.key === key)))
+		return c.json({ error: "Unknown version" }, 409);
+	await c.env.DB.prepare(
+		`UPDATE versions SET product_kind = j.value FROM json_each(?) j WHERE item_id = ? AND versions.key = j.key`,
+	)
+		.bind(JSON.stringify(labels.data), item.id)
+		.run();
+	return c.json({ ok: true });
 });
 
 agent.put("/files/:hash", async (c) => {
@@ -158,7 +201,7 @@ type Side = { vote: Vote; version: number; opponent: number; result: "won" | "lo
 function sidesOf(votes: Vote[]) {
 	return votes.flatMap((vote): Side[] => {
 		const { version_id: first, opponent_id: second, value } = vote;
-		if (second === null) return [];
+		if (first === null || second === null) return [];
 		const result = (choice: string) =>
 			value === "neither" ? "neither" : value === choice ? "won" : "lost";
 		return [
@@ -177,7 +220,7 @@ function tally(sides: Side[]) {
  * Every answer, under the version and the item it is about. `items` has everything of the type,
  * because an opponent can be another item. `slug` keeps only one item.
  */
-function readResults(items: Shown[], votes: Vote[], slug?: string) {
+function readResults(items: Shown[], votes: Vote[], products: Product[], slug?: string) {
 	const who = nameGuests();
 	const byVersion = Map.groupBy(
 		votes.filter((vote) => vote.opponent_id === null),
@@ -192,7 +235,8 @@ function readResults(items: Shown[], votes: Vote[], slug?: string) {
 					item: `${item.type}/${item.slug}`,
 					title: item.title,
 					version: version.key,
-					isNewest: version === item.newest,
+					isNewest: currentVersions(item).includes(version),
+					productKind: version.productKind,
 				},
 			]),
 		),
@@ -203,13 +247,15 @@ function readResults(items: Shown[], votes: Vote[], slug?: string) {
 			item: `${item.type}/${item.slug}`,
 			title: item.title,
 			kind: item.kind,
+			productInterest: interestResults(item, votes, products),
 			versions: versionsOf(item)
 				.map((version) => {
 					const mine = byVersion.get(version.id) ?? [];
 					const sides = pairs.get(version.id) ?? [];
 					return {
 						version: version.key,
-						isNewest: version === item.newest,
+						isNewest: currentVersions(item).includes(version),
+						productKind: version.productKind,
 						changed: version.changed,
 						why: version.why,
 						counts: Object.fromEntries(
@@ -243,7 +289,7 @@ function readResults(items: Shown[], votes: Vote[], slug?: string) {
 				})
 				.filter(({ answers, wouldBuy }) => answers.length > 0 || wouldBuy.against.length > 0),
 		}))
-		.filter((item) => item.versions.length > 0);
+		.filter((item) => item.versions.length > 0 || item.productInterest.length > 0);
 }
 
 agent.get("/batches", async (c) => {
@@ -264,7 +310,7 @@ agent.get("/batches/:id", async (c) => {
 		DB.prepare(
 			`SELECT f.*, p.name, COALESCE(p.is_owner, 0) * f.is_confirmed AS is_owner
 			FROM feedback f LEFT JOIN people p ON p.id = f.person_id
-			WHERE f.batch_id = ? ORDER BY is_owner DESC, f.id`,
+			WHERE f.batch_id = ? AND f.status = 'approved' ORDER BY is_owner DESC, f.id`,
 		)
 			.bind(batch.id)
 			.all<Vote>(),
@@ -274,7 +320,7 @@ agent.get("/batches/:id", async (c) => {
 		done: batch.done_at !== null,
 		type: batch.type,
 		url: `${SITE_URL}/${batch.type}`,
-		items: readResults(items, votes.results),
+		items: readResults(items, votes.results, await catalogOf(DB)),
 	});
 });
 
@@ -307,5 +353,12 @@ agent.get("/results/:type/:slug?", async (c) => {
 	if (!items.some((item) => !slug || item.slug === slug)) {
 		return c.json({ error: "Nothing there" }, 404);
 	}
-	return c.json({ items: readResults(items, await votesOn(c.env.DB, type, ["approved"]), slug) });
+	return c.json({
+		items: readResults(
+			items,
+			await votesOn(c.env.DB, type, ["approved"]),
+			await catalogOf(c.env.DB),
+			slug,
+		),
+	});
 });

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { admin } from "./admin.tsx";
 import { agent } from "./agent.ts";
+import { refreshCatalog } from "./catalog.ts";
 import { notFound, site } from "./site.tsx";
 import { tick } from "./work.ts";
 
@@ -39,6 +40,8 @@ export default {
 		return new Response("Not found", { status: 404 });
 	},
 	async scheduled(event, env) {
-		await tick(env, new Date(event.scheduledTime));
+		const at = new Date(event.scheduledTime);
+		await tick(env, at);
+		if (at.getUTCHours() === 8 && at.getUTCMinutes() < 5) await refreshCatalog(env);
 	},
 } satisfies ExportedHandler<Env>;

@@ -1,5 +1,7 @@
 // Every item of one type on one page: a grid with filters, and a closer look at one item.
+
 import { EMPTY, pairsIn, pickPair, readDrafts } from "./pairs.js";
+import { productPicker } from "./products.js";
 import { make, onPlainClick, openPictures, showMedia } from "./viewer.js";
 
 const root = document.querySelector("#items");
@@ -41,6 +43,9 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function start(page) {
 	const { items, mine } = page;
+	for (const [id, picks] of Object.entries(page.interests ?? {}))
+		mine[`${id}/@interest`] = { ...EMPTY, picks };
+	const current = (item) => item.versions.filter((v) => v.isCurrent ?? v === item.versions[0]);
 	const byId = new Map(items.map((item) => [item.id, item]));
 	const itemOf = (ref) => byId.get(ref.slice(0, ref.indexOf("/")));
 
@@ -48,9 +53,15 @@ function start(page) {
 
 	const unsent = readDrafts(stored(localStorage, STORE)?.answers, items, page.hasPairs);
 	const answerTo = (ref) => unsent[ref] ?? mine[ref] ?? EMPTY;
-	const isAnswered = (item) => !isEmpty(answerTo(item.versions[0].ref));
+	const isAnswered = (item) => current(item).every((v) => !isEmpty(answerTo(v.ref)));
 	const isNewSinceAnswer = (item) =>
-		!isAnswered(item) && item.versions.slice(1).some(({ ref }) => !isEmpty(answerTo(ref)));
+		current(item).some(
+			(v) =>
+				isEmpty(answerTo(v.ref)) &&
+				item.versions.some(
+					(old) => old.productKind === v.productKind && old !== v && !isEmpty(answerTo(old.ref)),
+				),
+		);
 	const keepUnsent = () => store(localStorage, STORE, { answers: unsent, savedAt: Date.now() });
 
 	const painters = new Set();
@@ -86,17 +97,25 @@ function start(page) {
 
 	/** Sends every answer that isn't saved yet. Returns what the site said, or why it failed. */
 	async function post(details, options = {}) {
-		const answers = { ...unsent };
+		const sent = { ...unsent };
+		const answers = Object.fromEntries(
+			Object.entries(sent).filter(([ref]) => !ref.endsWith("/@interest")),
+		);
+		const interests = Object.fromEntries(
+			Object.entries(sent)
+				.filter(([ref]) => ref.endsWith("/@interest"))
+				.map(([ref, answer]) => [ref.split("/")[0], answer.picks]),
+		);
 		const response = await fetch(api.feedback, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ answers, ...(details && { details }) }),
+			body: JSON.stringify({ answers, interests, ...(details && { details }) }),
 			...options,
 		}).catch(() => null);
 		const result = await response?.json().catch(() => null);
 		if (!result) return { error: "Not saved yet. We'll keep trying.", canRetry: true };
 		if (result.error) return { ...result, canRetry: response.status === 429 };
-		for (const [ref, answer] of Object.entries(answers)) {
+		for (const [ref, answer] of Object.entries(sent)) {
 			mine[ref] = answer;
 			// Someone can change an answer while it is on its way. That one goes out next.
 			if (unsent[ref] === answer) delete unsent[ref];
@@ -215,26 +234,33 @@ function start(page) {
 
 	function makeCard(item) {
 		const [newest] = item.versions;
-		const answers = answerButtons(newest, item.title);
+		const answers = current(item).map((v) => ({
+			...answerButtons(v, `${item.title}, ${v.productKind}`),
+			version: v,
+		}));
 		const news = make("span", { className: "flag news", textContent: "New version", hidden: true });
 		const plays = PLAYS[newest.media.find(({ kind }) => PLAYS[kind])?.kind];
 		const element = make(
 			"article",
-			{ className: "item" },
+			{ className: `item${current(item).length > 1 ? " multi-product" : ""}` },
 			make(
 				"a",
 				{ href: addressOf(item), onclick: onPlainClick(() => open(item)) },
-				make(
-					"span",
-					{ className: "cover" },
-					picture(newest.cover),
-					plays && make("span", { className: "flag", textContent: plays }),
-					news,
-				),
+				current(item).length === 1 &&
+					make(
+						"span",
+						{ className: "cover" },
+						picture(newest.cover),
+						plays && make("span", { className: "flag", textContent: plays }),
+						news,
+					),
 				make("strong", { textContent: item.title }),
+				current(item).length > 1 && news,
 				make("small", {
 					textContent: [
-						item.kind,
+						current(item)
+							.map((v) => v.productKind)
+							.join(", "),
 						item.versions.length > 1 && count(item.versions.length, "version"),
 						item.isOnSale && "On sale",
 					]
@@ -242,12 +268,46 @@ function start(page) {
 						.join(" · "),
 				}),
 			),
-			answers.element,
+			make(
+				"div",
+				{ className: "current-products" },
+				answers.map((a) =>
+					make(
+						"div",
+						{ className: "stack" },
+						current(item).length > 1 &&
+							make(
+								"a",
+								{
+									href: addressOf(item),
+									onclick: onPlainClick(() => {
+										open(item);
+										show(item, a.version);
+									}),
+								},
+								picture(a.version.cover),
+								a.version.productKind,
+							),
+						a.element,
+					),
+				),
+			),
+
+			page.hasPairs &&
+				make("button", {
+					type: "button",
+					className: "quiet",
+					textContent: "Choose products",
+					onclick: () => {
+						open(item);
+						closerBody.querySelector(".product-picker")?.scrollIntoView();
+					},
+				}),
 		);
 		return {
 			element,
 			paint() {
-				answers.paint();
+				for (const part of answers) part.paint();
 				element.classList.toggle("answered", isAnswered(item));
 				news.hidden = !isNewSinceAnswer(item);
 			},
@@ -265,7 +325,7 @@ function start(page) {
 	};
 	const options = [
 		...new Map(
-			items.flatMap(({ versions }) => versions[0].options).map((o) => [o.value, o]),
+			items.flatMap((item) => current(item).flatMap((v) => v.options)).map((o) => [o.value, o]),
 		).values(),
 	];
 	const WHO = { private: "Only me", invited: "People I invite", public: "Anyone with the link" };
@@ -278,7 +338,7 @@ function start(page) {
 				`is-${value}`,
 				{
 					label: `My answer: ${label}`,
-					keeps: ({ versions }) => answerTo(versions[0].ref).value === value,
+					keeps: (item) => current(item).some((v) => answerTo(v.ref).value === value),
 				},
 			]),
 		),
@@ -317,7 +377,12 @@ function start(page) {
 	const words = new Map(
 		items.map((item) => [
 			item,
-			[item.title, item.kind, item.set, ...item.versions.flatMap((v) => [v.about, v.details])]
+			[
+				item.title,
+				item.kind,
+				item.set,
+				...item.versions.flatMap((v) => [v.productKind, v.about, v.details]),
+			]
 				.join(" ")
 				.toLowerCase(),
 		]),
@@ -328,7 +393,7 @@ function start(page) {
 		return items
 			.filter(
 				(item) =>
-					(!view.kind || item.kind === view.kind) &&
+					(!view.kind || current(item).some((v) => v.productKind === view.kind)) &&
 					(!view.set || item.set === view.set) &&
 					(!view.who || item.visibility === view.who) &&
 					!(view.hide && isAnswered(item)) &&
@@ -429,7 +494,14 @@ function start(page) {
 		"details",
 		{ className: "filters" },
 		make("summary", { textContent: "Filter and sort" }),
-		select("kind", "Kind", withAll("Every kind", tally(items.map((item) => item.kind)))),
+		select(
+			"kind",
+			"Kind",
+			withAll(
+				"Every kind",
+				tally(items.flatMap((item) => [...new Set(current(item).map((v) => v.productKind))])),
+			),
+		),
 		select("set", "From", withAll("Everywhere", tally(items.map((item) => item.set)))),
 		select(
 			"show",
@@ -640,7 +712,7 @@ function start(page) {
 			{ className: "stack about" },
 			make("h2", { textContent: item.title }),
 			make("small", {
-				textContent: [item.kind, `Made ${version.made}`, item.set && `From ${item.set}`]
+				textContent: [version.productKind, `Made ${version.made}`, item.set && `From ${item.set}`]
 					.filter(Boolean)
 					.join(" · "),
 			}),
@@ -697,6 +769,15 @@ function start(page) {
 							make("div", { className: "media" }, showMedia(version.media)),
 							about,
 						),
+				page.hasPairs &&
+					use(
+						productPicker(
+							item,
+							page.catalog ?? [],
+							() => answerTo(`${item.id}/@interest`).picks,
+							(picks) => change(`${item.id}/@interest`, { picks }),
+						),
+					),
 			),
 			make(
 				"footer",
@@ -821,7 +902,7 @@ function start(page) {
 									"quiet",
 									picture(version.cover, version.media[0].alt),
 									make("strong", { textContent: item.title }),
-									make("small", { textContent: version.details || item.kind }),
+									make("small", { textContent: version.details || version.productKind }),
 								),
 							),
 						)

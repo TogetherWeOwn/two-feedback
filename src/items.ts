@@ -30,6 +30,7 @@ export type Version = {
 	why: string | null;
 	/** The first picture is a real photo of the product, so it can be in a pair. */
 	isProductPhoto: boolean;
+	productKind: string;
 	/** Only Rick can see this version so far. */
 	isHeld: boolean;
 };
@@ -73,6 +74,7 @@ type Row = {
 	changed: string | null;
 	why: string | null;
 	is_product_photo: number;
+	product_kind: string | null;
 	is_held: number;
 };
 
@@ -106,6 +108,7 @@ const readVersion = (row: Row): Version => ({
 	changed: row.changed,
 	why: row.why,
 	isProductPhoto: row.is_product_photo === 1,
+	productKind: row.type === "merch" ? (row.product_kind ?? row.kind) : row.kind,
 	isHeld: row.is_held === 1,
 });
 
@@ -121,7 +124,7 @@ export async function itemsOf(
 			`SELECT i.id AS item_id, i.type, i.slug, i.title, i.kind, i.made_with, i.is_on_sale, i.owner_note,
 				i.visibility, v.id, v.key, v.number, v.made, v.about, v.details, v.media,
 				COALESCE(v.options, t.options) AS options, v.picks, v.picks_label, v.changed, v.why,
-				v.is_product_photo, v.is_held
+				v.is_product_photo, v.product_kind, v.is_held
 			FROM items i JOIN types t ON t.slug = i.type JOIN versions v ON v.item_id = i.id
 			WHERE i.type = ?1 AND (?2 IS NULL OR i.slug = ?2)
 			AND i.visibility IN (SELECT value FROM json_each(?3)) AND v.is_held <= ?4
@@ -157,9 +160,24 @@ export async function itemsOf(
 
 export const versionsOf = (item: Item) => [item.newest, ...item.older];
 
+/** Newest visible version of each product; held versions were filtered before grouping. */
+export const currentVersions = (item: Item) =>
+	[...Map.groupBy(versionsOf(item), (v) => v.productKind).values()].map((v) => v[0] as Version);
+
 export function versionName(item: Item, version: Version) {
-	if (version === item.newest) return item.older.length > 0 ? "Newest" : "";
-	return version.number === 1 ? "First version" : `Version ${version.number}`;
+	const same = versionsOf(item).filter((v) => v.productKind === version.productKind);
+	const revision = same.length - same.indexOf(version);
+	const name =
+		version === same[0]
+			? same.length > 1
+				? "Newest"
+				: ""
+			: revision === 1
+				? "First version"
+				: `Version ${revision}`;
+	return currentVersions(item).length > 1
+		? [version.productKind, name].filter(Boolean).join(" · ")
+		: name;
 }
 
 const ending = (path: string) => path.slice(path.lastIndexOf("."));

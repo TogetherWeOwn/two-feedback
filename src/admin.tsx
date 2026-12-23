@@ -2,6 +2,7 @@ import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
 import type { Child } from "hono/jsx";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { catalogOf, productName } from "./catalog.ts";
 import { deletePerson, type Vote, votesOn } from "./feedback.ts";
 import { sendMedia } from "./files.ts";
 import type { Option } from "./format.ts";
@@ -122,6 +123,7 @@ const Cover = ({ src }: { src: string | null }) =>
 admin.get("/media/:version/:name", (c) => sendMedia(c, OWNER));
 
 type Waiting = {
+	interest_item_id: number | null;
 	id: number;
 	updated_at: number;
 	value: string | null;
@@ -181,6 +183,14 @@ const olderName = ({ number }: Side) => (number === 1 ? "First version" : `Versi
 
 /** What someone said about one version, or which of two they would buy. */
 const WaitingAnswer = ({ row }: { row: Waiting }) => {
+	if (row.interest_item_id !== null)
+		return (
+			<span class="stack">
+				<SideName side={row} />
+				<small>What would you want this on?</small>
+				<span>{(JSON.parse(row.picks) as string[]).join(", ")}</span>
+			</span>
+		);
 	if (!row.opponent) {
 		return (
 			<>
@@ -302,16 +312,21 @@ admin.get("/", async (c) => {
 	const { DB } = c.env;
 	const [waiting, approved, batches] = await DB.batch([
 		DB.prepare(
-			`SELECT f.id, f.updated_at, f.value, f.picks, f.note, f.reasons, f.is_confirmed,
+			`SELECT f.id, f.interest_item_id, f.updated_at, f.value, f.picks, f.note, f.reasons, f.is_confirmed,
 				COALESCE(f.person_id || '/' || f.is_confirmed, 'device ' || f.session, 'answer ' || f.id) AS sender,
-				p.name, p.email, i.type, i.slug, i.title, v.id AS version_id, v.number, v.media,
-				(SELECT MAX(number) FROM versions WHERE item_id = i.id) AS newest,
+				p.name, p.email, i.type, i.slug, i.title, v.id AS version_id, v.media,
+                (SELECT COUNT(*) FROM versions older WHERE older.item_id = i.id AND older.number <= v.number
+                 AND (i.type <> 'merch' OR COALESCE(older.product_kind,i.kind) = COALESCE(v.product_kind,i.kind))) AS number,
+                (SELECT COUNT(*) FROM versions same WHERE same.item_id = i.id
+                 AND (i.type <> 'merch' OR COALESCE(same.product_kind,i.kind) = COALESCE(v.product_kind,i.kind))) AS newest,
 				COALESCE(v.options, t.options) AS options,
 				(SELECT json_object('version_id', o.id, 'type', oi.type, 'slug', oi.slug, 'title', oi.title,
-					'number', o.number, 'media', o.media,
-					'newest', (SELECT MAX(number) FROM versions WHERE item_id = oi.id))
+					'number', (SELECT COUNT(*) FROM versions older WHERE older.item_id = oi.id AND older.number <= o.number
+                     AND COALESCE(older.product_kind,oi.kind) = COALESCE(o.product_kind,oi.kind)), 'media', o.media,
+                    'newest', (SELECT COUNT(*) FROM versions same WHERE same.item_id = oi.id
+                     AND COALESCE(same.product_kind,oi.kind) = COALESCE(o.product_kind,oi.kind)))
 					FROM versions o JOIN items oi ON oi.id = o.item_id WHERE o.id = f.opponent_id) AS opponent
-			FROM feedback f JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = v.item_id
+			FROM feedback f LEFT JOIN versions v ON v.id = f.version_id JOIN items i ON i.id = COALESCE(f.interest_item_id, v.item_id)
 			JOIN types t ON t.slug = i.type LEFT JOIN people p ON p.id = f.person_id
 			WHERE f.status = 'waiting' ORDER BY f.updated_at LIMIT 400`,
 		),
@@ -329,6 +344,16 @@ admin.get("/", async (c) => {
 		),
 	]);
 	const held = await heldItems(DB);
+	const products = await catalogOf(DB);
+	const ownerInterest = (await votesOn(DB, "merch", ["approved"])).filter(
+		(v) => v.is_owner && v.interest_item_id !== null,
+	);
+	const ownerItems = await itemsOf(DB, OWNER, "merch");
+	for (const row of rowsOf<Waiting>(waiting))
+		if (row.interest_item_id !== null)
+			row.picks = JSON.stringify(
+				(JSON.parse(row.picks) as string[]).map((k) => productName(k, products)),
+			);
 	const senders = [...Map.groupBy(rowsOf<Waiting>(waiting), (row) => row.sender).values()];
 	const ready = rowsOf<{ type: string; title: string; answers: number }>(approved);
 	const sent = rowsOf<BatchRow>(batches);
@@ -340,6 +365,17 @@ admin.get("/", async (c) => {
 					: "Nothing is waiting"
 			}
 		>
+			{ownerInterest.length > 0 && (
+				<section class="card stack">
+					<h2>Your product picks</h2>
+					{ownerInterest.map((v) => (
+						<p>
+							{ownerItems.find((i) => i.id === v.interest_item_id)?.title}:{" "}
+							{(JSON.parse(v.picks) as string[]).map((k) => productName(k, products)).join(", ")}
+						</p>
+					))}
+				</section>
+			)}
 			{senders.map((rows) => (
 				<Sender rows={rows as [Waiting, ...Waiting[]]} />
 			))}
@@ -520,7 +556,7 @@ admin.get("/works/:type", async (c) => {
 	const votesFor = (item: Item) => versionsOf(item).flatMap(({ id }) => answersTo.get(id) ?? []);
 	const shown = items.filter(
 		(item) =>
-			(!kind || item.kind === kind) &&
+			(!kind || versionsOf(item).some((v) => v.productKind === kind)) &&
 			(!set || item.set === set) &&
 			(!who || item.visibility === who),
 	);
@@ -541,7 +577,7 @@ admin.get("/works/:type", async (c) => {
 					name="kind"
 					label="Kind"
 					all="Every kind"
-					values={unique(items.map((item) => item.kind))}
+					values={unique(items.flatMap((item) => versionsOf(item).map((v) => v.productKind)))}
 					chosen={kind}
 				/>
 				<Choose
@@ -697,12 +733,27 @@ admin.get("/works/:type/:slug", async (c) => {
 	]);
 	if (!item) return c.notFound();
 	const url = `${c.env.SITE_URL}/${type}/${slug}`;
+	const products = await catalogOf(c.env.DB);
 	return c.html(
 		<Admin title={item.title}>
 			<p>
 				<a href={`/works/${type}`}>Back to the list</a> · <a href={url}>{url}</a>
 			</p>
 			<Answer to={`/${type}/${slug}`} />
+			{type === "merch" && (
+				<section class="card stack">
+					<h2>Product picks</h2>
+					{votes
+						.filter((v) => v.interest_item_id === item.id)
+						.map((v) => (
+							<p>
+								<strong>{v.is_owner ? "You" : (v.name ?? "Someone")}</strong>:{" "}
+								{(JSON.parse(v.picks) as string[]).map((k) => productName(k, products)).join(", ")}
+								{!v.is_confirmed && " (not confirmed)"}
+							</p>
+						))}
+				</section>
+			)}
 			{versionsOf(item).map((version) => (
 				<VersionResult item={item} version={version} votes={votes} />
 			))}
