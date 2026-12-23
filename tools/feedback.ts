@@ -16,7 +16,7 @@ const HELP = `Usage: node tools/feedback.ts <command>
   results <type>[/<item>]       Read every approved answer
 
 A folder is <type>/<item>. FEEDBACK_KEY_FILE is a file with the key.
-check needs it only for an item that breaks a rule for new items.
+check needs it only for an item that is not in published.txt and breaks a rule for new items.
 FEEDBACK_URL is the site, if it is not the live one.`;
 
 const { FEEDBACK_KEY_FILE, FEEDBACK_URL = "https://feedback.two.gg" } = process.env;
@@ -50,14 +50,22 @@ async function call(path: string, init: { method?: string; body?: BodyInit } = {
 	return JSON.parse(text);
 }
 
-const isPublished = (type: string, id: string) =>
-	call(`/results/${type}/${id}`).then(
+/**
+ * published.txt has what the site had before the rules for new items, so those items need no key. It
+ * has hashes because the addresses are private. It never grows, because later items follow the rules.
+ */
+async function isPublished(type: string, id: string) {
+	const hash = createHash("sha256").update(`${type}/${id}`).digest("hex").slice(0, 16);
+	const older = await readFile(join(import.meta.dirname, "published.txt"), "utf8");
+	if (older.split("\n").includes(hash)) return true;
+	return call(`/results/${type}/${id}`).then(
 		() => true,
 		(error: unknown) => {
 			if (error instanceof Refused && error.status === 404) return false;
 			throw error;
 		},
 	);
+}
 
 /** The words "bell" and "bells", also in file_names and camelCase, but not in "labelloop". */
 function findBell(text: string) {

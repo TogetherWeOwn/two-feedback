@@ -9,7 +9,7 @@ It is one Cloudflare Worker with a D1 database and an R2 bucket.
 ## Publish an item
 
 1. Make a folder `<type>/<item>` with `item.json` and its files, as [docs/item-format.md](docs/item-format.md) describes. The type's folder has a `type.json`.
-2. Run `FEEDBACK_KEY_FILE=<file> node tools/feedback.ts check <folder>...`. It uses the key only to ask if the site already has an item that breaks a rule for new items.
+2. Run `node tools/feedback.ts check <folder>...`.
 3. Run `FEEDBACK_KEY_FILE=<file> node tools/feedback.ts publish <folder>...`.
 
 A new item is private until Rick opens it. Publish the same folder again to change an item or add a version. Who can see it and what people said stay the same. A new version of an item that people can already see stays hidden from them until Rick shows it in the dashboard. To change what people see in an existing version, add a new version instead. The items are not in this repository.
