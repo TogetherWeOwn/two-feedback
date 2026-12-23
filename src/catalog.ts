@@ -19,16 +19,37 @@ export type Product = {
 };
 // Ordered, explicit rules: specific products precede broad clothing words. Keys are permanent.
 const RULES: [string, string, string, RegExp][] = [
+	["watch-band", "Watch band", "Tech", /\bwatch[ -]?bands?\b/i],
+	["plush-toy", "Plush toy", "Toys", /\b(plush toys?|stuffed animals?|teddy bears?)\b/i],
+	["robe", "Robe", "Clothing", /\brobes?\b/i],
+	["pajamas", "Pajamas", "Clothing", /\bpajamas?\b/i],
+	["bodysuit", "Baby bodysuit", "Baby & kids", /\b(bodysuit|onesie)s?\b|\binfant.*one[ -]piece\b/i],
+	[
+		"pillowcase",
+		"Pillowcase",
+		"Home",
+		/\bpillow[ -]?cases?\b|\b(pillow|cushion) (covers?|shams?)\b/i,
+	],
+	["pillow", "Pillow", "Home", /\b(pillow|cushion)s?\b/i],
+	["blanket", "Blanket", "Home", /\b(blanket|quilt)s?\b/i],
+	["towel", "Towel", "Home", /\btowels?\b/i],
+	["jacket", "Jacket", "Clothing", /\b(jacket|windbreaker)\b/i],
+	["wall-decal", "Wall decal", "Home", /\bwall decals?\b/i],
+
 	["headband", "Headband", "Hats & accessories", /\bhead\s?bands?\b/i],
 	["beanie", "Beanie", "Hats & accessories", /\b(beanie|knit cap|bobble hat)s?\b/i],
 	["dress", "Dress", "Clothing", /\bdress(es)?\b/i],
 	["polo", "Polo", "Clothing", /\bpolo\b/i],
-	["long-sleeve", "Long sleeve shirt", "Clothing", /\blong[ -]?sleeve\b/i],
-	["t-shirt", "T-shirt", "Clothing", /\b(t[ -]?shirts?|tees?)\b/i],
 	["tank", "Tank top", "Clothing", /\b(tank|singlet)\b/i],
-	["hoodie", "Hoodie", "Clothing", /\bhood(ie|ed)\b/i],
-	["sweatshirt", "Sweatshirt", "Clothing", /\b(sweatshirt|crewneck)\b/i],
-	["jacket", "Jacket", "Clothing", /\b(jacket|windbreaker)\b/i],
+	["hoodie", "Hoodie", "Clothing", /\bhoodies?\b|\bhooded\b.*\bsweatshirts?\b/i],
+	["sweatshirt", "Sweatshirt", "Clothing", /\bsweatshirts?\b/i],
+	[
+		"long-sleeve",
+		"Long sleeve shirt",
+		"Clothing",
+		/^(?=.*\blong[ -]?sleeve\b)(?=.*\b(shirts?|t[ -]?shirts?|tees?)\b)/i,
+	],
+	["t-shirt", "T-shirt", "Clothing", /\b(t[ -]?shirts?|tees?)\b/i],
 	["shorts", "Shorts", "Clothing", /\bshorts\b/i],
 	["pants", "Pants", "Clothing", /\b(pants|joggers|leggings|trousers)\b/i],
 	["socks", "Socks", "Clothing", /\bsocks?\b/i],
@@ -41,10 +62,6 @@ const RULES: [string, string, string, RegExp][] = [
 	["sticker", "Sticker", "Stationery", /\b(sticker|decal)s?\b/i],
 	["notebook", "Notebook", "Stationery", /\b(notebook|journal)s?\b/i],
 	["poster", "Poster", "Home", /\bposters?\b/i],
-	["canvas", "Canvas print", "Home", /\bcanvas\b/i],
-	["blanket", "Blanket", "Home", /\b(blanket|quilt)s?\b/i],
-	["pillow", "Pillow", "Home", /\b(pillow|cushion)s?\b/i],
-	["towel", "Towel", "Home", /\btowels?\b/i],
 	["candle", "Candle", "Home", /\bcandles?\b/i],
 	[
 		"phone-case",
@@ -55,7 +72,6 @@ const RULES: [string, string, string, RegExp][] = [
 	["mouse-pad", "Mouse pad", "Tech", /\b(mouse\s?pad|desk mat|gaming pad)s?\b/i],
 	["apron", "Apron", "Clothing", /\baprons?\b/i],
 	["jersey", "Jersey", "Clothing", /\bjerseys?\b/i],
-	["bodysuit", "Baby bodysuit", "Clothing", /\b(bodysuit|onesie)s?\b/i],
 	["bib", "Bib", "Clothing", /\bbibs?\b/i],
 	["scarf", "Scarf", "Hats & accessories", /\b(scarf|scarves)\b/i],
 	["bandana", "Bandana", "Hats & accessories", /\bbandanas?\b/i],
@@ -84,7 +100,31 @@ const RULES: [string, string, string, RegExp][] = [
 	["calendar", "Calendar", "Stationery", /\bcalendars?\b/i],
 	["card", "Card", "Stationery", /\b(greeting card|postcard|business card)/i],
 	["earbud-case", "Earbud case", "Tech", /\bairpods?\b/i],
+	[
+		"canvas",
+		"Canvas print",
+		"Home",
+		/^(?=.*\bcanvas\b)(?=.*\b(prints?|art|wraps?|stretched|framed|tile|classic|eco|wood)\b)/i,
+	],
 ];
+
+/** Keep audience and product purpose separate from material and style words. */
+function classify(title: string, id: number) {
+	const words = title.normalize("NFKC").replaceAll("’", "'");
+	const rule = RULES.find(([, , , match]) => match.test(words));
+	if (!rule) return [`blueprint-${id}`, title, "More products"] as const;
+	const [key, name, kind] = rule;
+	if (kind !== "Clothing" && kind !== "Hats & accessories") return [key, name, kind] as const;
+	if (/\b(pets?|dogs?|cats?)\b/i.test(words))
+		return [`pet-${key}`, `Pet ${name.toLowerCase()}`, "Pets"] as const;
+	// "Women's Baby Tee" and "Women's Baby Rib Tank" are adult styles.
+	if (/\b(women'?s|men'?s|unisex|adult|ladies)\b/i.test(words)) return [key, name, kind] as const;
+	if (/\b(bab(y|ies)|infants?|newborns?)\b/i.test(words))
+		return [`baby-${key}`, `Baby ${name.toLowerCase()}`, "Baby & kids"] as const;
+	if (/\b(kids?|youth|children'?s?|toddlers?|boys?|girls?|juniors?)\b/i.test(words))
+		return [`kids-${key}`, `Kids' ${name.toLowerCase()}`, "Baby & kids"] as const;
+	return [key, name, kind] as const;
+}
 
 export function safeImage(url: string) {
 	try {
@@ -107,10 +147,7 @@ export function normalizeCatalog(input: unknown): Product[] {
 	const groups = new Map<string, Product>();
 	for (const row of rows.sort((a, b) => a.id - b.id)) {
 		if (!row.images.every(safeImage)) throw new Error("Unsafe catalog image");
-		const rule = RULES.find(([, , , match]) =>
-			match.test(row.title.normalize("NFKC").replaceAll("’", "'")),
-		);
-		const [key, name, kind] = rule ?? [`blueprint-${row.id}`, row.title, "More products"];
+		const [key, name, kind] = classify(row.title, row.id);
 		const group = groups.get(key) ?? {
 			key,
 			name,
