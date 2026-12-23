@@ -43,9 +43,11 @@ export const Media = z
 	.strictObject({
 		src: FilePath,
 		alt: z.string().min(1).max(240),
+		full: FilePath.refine(isPicture, "The full size is a picture").optional(),
 		poster: FilePath.refine(isPicture, "A poster is a picture").optional(),
 	})
-	.refine((m) => isPicture(m.src) || kindOf(m.src) === "sound" || m.poster, "Add a poster");
+	.refine((m) => isPicture(m.src) || kindOf(m.src) === "sound" || m.poster, "Add a poster")
+	.refine((m) => !m.full || isPicture(m.src), "Only a picture has a full size");
 
 export const Option = z.strictObject({
 	value: Slug,
@@ -66,7 +68,7 @@ export const Version = z.strictObject({
 	made: z.iso.date(),
 	about: z.string().max(600).default(""),
 	details: z.string().max(240).default(""),
-	media: z.array(Media).min(1).max(12),
+	media: z.array(Media).min(1).max(24),
 	options: Options.optional(),
 	picks: z.array(z.string().min(1).max(60)).max(40).default([]),
 	picksLabel: z.string().min(1).max(60).default("Tap your favorites"),
@@ -105,7 +107,9 @@ export type Media = z.infer<typeof Media>;
 export const filesNamedBy = (item: Item) => [
 	...new Set(
 		item.versions.flatMap((version) =>
-			version.media.flatMap(({ src, poster }) => (poster ? [src, poster] : [src])),
+			version.media.flatMap(({ src, poster, full }) =>
+				[src, poster, full].filter((path) => path !== undefined),
+			),
 		),
 	),
 ];

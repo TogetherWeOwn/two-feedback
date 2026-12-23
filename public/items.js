@@ -1,4 +1,5 @@
 // Every item of one type on one page: a grid with filters, and a closer look at one item.
+import { make, onPlainClick, openPictures, showMedia } from "./viewer.js";
 
 const root = document.querySelector("#items");
 const { type, title: typeTitle } = root.dataset;
@@ -6,17 +7,6 @@ const api = { items: `/api/items/${type}`, feedback: `/api/feedback/${type}` };
 const STORE = `feedback/${type}`;
 const VIEW = `view/${type}`;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
-
-/** Makes an element. Text always goes in as text, so nothing anyone wrote can become markup. */
-function make(tag, props = {}, ...children) {
-	const { data, ...rest } = props;
-	const element = Object.assign(document.createElement(tag), rest);
-	for (const [name, value] of Object.entries(data ?? {})) {
-		if (value !== null) element.setAttribute(name, value);
-	}
-	element.append(...children.flat().filter((child) => child || child === 0));
-	return element;
-}
 
 /** Storage can be refused in private windows. Answers then live until the page closes. */
 function stored(storage, key) {
@@ -174,20 +164,13 @@ function start(page) {
 
 	const addressOf = (item) => `/${type}/${item.id}`;
 
-	/** Lets people open a link in a new tab, and handles a plain click here. */
-	const onPlainClick = (act) => (event) => {
-		if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-		event.preventDefault();
-		act();
-	};
-
 	const PLAYS = { film: "Film", sound: "Sound", page: "Try it" };
 
 	function makeCard(item) {
 		const [newest] = item.versions;
 		const answers = answerButtons(newest, item.title);
 		const news = make("span", { className: "flag news", textContent: "New version", hidden: true });
-		const plays = PLAYS[newest.media[0].kind];
+		const plays = PLAYS[newest.media.find(({ kind }) => PLAYS[kind])?.kind];
 		const element = make(
 			"article",
 			{ className: "item" },
@@ -449,49 +432,6 @@ function start(page) {
 	const closerBody = make("div", { className: "closer-body" });
 	let shown = null;
 
-	const showMedia = ({ kind, src, alt, poster }) => {
-		if (kind === "film") {
-			return make("video", {
-				src,
-				poster: poster ?? "",
-				controls: true,
-				loop: true,
-				playsInline: true,
-				preload: "none",
-				ariaLabel: alt,
-			});
-		}
-		if (kind === "sound") {
-			return make(
-				"figure",
-				{},
-				poster && picture(poster),
-				make("figcaption", { textContent: alt }),
-				make("audio", { src, controls: true, preload: "none" }),
-			);
-		}
-		if (kind === "page") {
-			const box = make("div", { className: "play" }, picture(poster, alt));
-			const play = make("button", {
-				type: "button",
-				textContent: "Try it here",
-				onclick: () => {
-					const frame = make("iframe", { src, title: alt, allow: "fullscreen; autoplay" });
-					frame.setAttribute("sandbox", "allow-scripts allow-downloads");
-					box.replaceChildren(frame);
-					frame.focus();
-				},
-			});
-			box.append(play);
-			return box;
-		}
-		return make(
-			"a",
-			{ href: src, target: "_blank", title: "Open the full picture" },
-			make("img", { src, alt }),
-		);
-	};
-
 	const reasons = ({ changed, why }) =>
 		changed &&
 		make(
@@ -550,6 +490,12 @@ function start(page) {
 	/** Every version next to the others, each with its own answer. */
 	function sideBySide(item) {
 		const parts = item.versions.map((version) => answerButtons(version, version.name));
+		// One picture for each version, so people can flip between them at full size.
+		const covers = item.versions.map(({ name, media: [first], cover }) => ({
+			alt: `${name}. ${first.alt}`,
+			src: cover,
+			full: first.full,
+		}));
 		return {
 			element: make(
 				"div",
@@ -561,7 +507,12 @@ function start(page) {
 						make("h3", { textContent: version.name }),
 						make(
 							"a",
-							{ href: version.cover ?? version.media[0].src, target: "_blank" },
+							{
+								className: "opens",
+								href: covers[at].full ?? covers[at].src,
+								target: "_blank",
+								onclick: onPlainClick(() => openPictures(covers, at)),
+							},
 							picture(version.cover, version.media[0].alt),
 						),
 						parts[at].element,
@@ -687,7 +638,7 @@ function start(page) {
 					: make(
 							"div",
 							{ className: "closer-parts" },
-							make("div", { className: "media" }, version.media.map(showMedia)),
+							make("div", { className: "media" }, showMedia(version.media)),
 							about,
 						),
 			),
