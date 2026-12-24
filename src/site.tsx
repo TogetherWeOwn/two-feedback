@@ -635,8 +635,8 @@ async function askToConfirm(c: C, type: string, sender: Sender, wantsUpdates: bo
 	const to = { ...person, email: person.email };
 	return sendMail(c.env, to, confirmMail(url, wantsUpdates)).then(
 		() => true,
-		(error: unknown) => {
-			console.error("The confirm email was not sent", String(error));
+		() => {
+			console.error("The confirm email was not sent");
 			return false;
 		},
 	);
