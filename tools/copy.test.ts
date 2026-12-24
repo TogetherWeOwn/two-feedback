@@ -47,21 +47,61 @@ describe("public/copy.js", () => {
 		expect(errors).toEqual([]);
 	});
 
-	it("logs clipboard rejection without an unhandled rejection", async () => {
-		const unhandled: unknown[] = [];
-		const onRejection = (reason: unknown) => {
-			unhandled.push(reason);
-		};
-		process.on("unhandledRejection", onRejection);
-		try {
-			const { label, errors } = await clickCopy(() =>
-				Promise.reject(new Error("Clipboard denied")),
-			);
-			expect(label).toBe("Copy");
-			expect(unhandled).toEqual([]);
-			expect(errors).toEqual([["Clipboard write failed", "Error"]]);
-		} finally {
-			process.off("unhandledRejection", onRejection);
-		}
-	});
+	it.each([
+		{
+			caseName: "Error",
+			reason: new Error("Clipboard denied"),
+			forbidden: ["Clipboard denied", "Error"],
+		},
+		{
+			caseName: "string",
+			reason: "synthetic-clipboard-secret-string",
+			forbidden: ["synthetic-clipboard-secret-string"],
+		},
+		{
+			caseName: "custom Error.name",
+			reason: Object.assign(new Error("denied"), { name: "SyntheticClipboardCustomName" }),
+			forbidden: ["SyntheticClipboardCustomName", "denied"],
+		},
+		{
+			caseName: "object with custom name",
+			reason: {
+				name: "SyntheticClipboardObjectName",
+				toString() {
+					throw new Error("coerced");
+				},
+			},
+			forbidden: ["SyntheticClipboardObjectName", "coerced"],
+		},
+		{
+			caseName: "object without name and throwing toString",
+			reason: {
+				toString() {
+					throw new Error("coerced");
+				},
+			},
+			forbidden: ["coerced"],
+		},
+	])(
+		"logs a fixed label on clipboard rejection ($caseName) without leaking values or coercing objects",
+		async ({ caseName, reason, forbidden }) => {
+			const unhandled: unknown[] = [];
+			const onRejection = (value: unknown) => {
+				unhandled.push(value);
+			};
+			process.on("unhandledRejection", onRejection);
+			try {
+				const { label, errors } = await clickCopy(() => Promise.reject(reason));
+				expect(label, caseName).toBe("Copy");
+				expect(unhandled, caseName).toEqual([]);
+				expect(errors, caseName).toEqual([["Clipboard write failed"]]);
+				const logged = JSON.stringify(errors);
+				for (const secret of forbidden) {
+					expect(logged, `${caseName}:${secret}`).not.toContain(secret);
+				}
+			} finally {
+				process.off("unhandledRejection", onRejection);
+			}
+		},
+	);
 });

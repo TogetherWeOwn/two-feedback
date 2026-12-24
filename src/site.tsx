@@ -476,8 +476,8 @@ site.post("/sign-in", async (c) => {
 	};
 	if (person?.email) {
 		c.executionCtx.waitUntil(
-			send({ ...person, email: person.email }).catch((error: unknown) => {
-				console.error("Sign-in email failed", error instanceof Error ? error.name : String(error));
+			send({ ...person, email: person.email }).catch(() => {
+				console.error("Sign-in email failed");
 			}),
 		);
 	}

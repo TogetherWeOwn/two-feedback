@@ -6,8 +6,8 @@ button.addEventListener("click", () => {
 		() => {
 			button.textContent = "Copied";
 		},
-		(error) => {
-			console.error("Clipboard write failed", error?.name ?? String(error));
+		() => {
+			console.error("Clipboard write failed");
 		},
 	);
 });
