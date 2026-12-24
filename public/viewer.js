@@ -136,7 +136,7 @@ export function openPictures(pictures, start = 0) {
 	function go(by) {
 		if (!pictures[at + by]) return;
 		at += by;
-		show();
+		void show();
 	}
 
 	// ---- Fingers and the mouse ---------------------------------------------------------------
@@ -243,7 +243,7 @@ export function openPictures(pictures, start = 0) {
 	const sizes = new ResizeObserver(() => (isFitted ? fit() : put(place)));
 	sizes.observe(stage);
 	dialog.addEventListener("close", () => sizes.disconnect());
-	show();
+	void show();
 }
 
 /** Opens a small page on the whole screen, to play with or to scroll through. */
@@ -330,7 +330,7 @@ function openModel(model) {
 			fail(error);
 		}
 	}
-	start();
+	void start();
 }
 
 const still = (src, alt = "") => make("img", { src, alt, loading: "lazy", decoding: "async" });

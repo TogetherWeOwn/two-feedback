@@ -15,20 +15,24 @@ let published: string[] = [];
 let asked: string[] = [];
 let uploads: unknown[] = [];
 
-const site = createServer(async (request, response) => {
-	const [, , command, type, id] = (request.url ?? "").split("/");
-	let body = "";
-	for await (const chunk of request) body += chunk;
-	const answer = (status: number, value: object) =>
-		response.writeHead(status).end(JSON.stringify(value));
-	if (command === "results") {
-		asked.push(`${type}/${id}`);
-		if (type === "broken") return answer(500, { error: "Down" });
-		const isThere = published.includes(`${type}/${id}`);
-		return isThere ? answer(200, { items: [] }) : answer(404, { error: "Nothing there" });
-	}
-	uploads.push(JSON.parse(body));
-	return answer(200, { url: `https://site.test/${type}/${id}`, isHeld: false });
+const site = createServer((request, response) => {
+	void (async () => {
+		const [, , command, type, id] = (request.url ?? "").split("/");
+		let body = "";
+		for await (const chunk of request) body += chunk;
+		const answer = (status: number, value: object) =>
+			response.writeHead(status).end(JSON.stringify(value));
+		if (command === "results") {
+			asked.push(`${type}/${id}`);
+			if (type === "broken") return answer(500, { error: "Down" });
+			const isThere = published.includes(`${type}/${id}`);
+			return isThere ? answer(200, { items: [] }) : answer(404, { error: "Nothing there" });
+		}
+		uploads.push(JSON.parse(body));
+		return answer(200, { url: `https://site.test/${type}/${id}`, isHeld: false });
+	})().catch((error: unknown) => {
+		if (!response.headersSent) response.writeHead(500).end(String(error));
+	});
 });
 
 let root = "";

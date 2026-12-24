@@ -475,7 +475,11 @@ site.post("/sign-in", async (c) => {
 		await sendMail(c.env, known, signInMail(url));
 	};
 	if (person?.email) {
-		c.executionCtx.waitUntil(send({ ...person, email: person.email }));
+		c.executionCtx.waitUntil(
+			send({ ...person, email: person.email }).catch((error: unknown) => {
+				console.error("Sign-in email failed", error instanceof Error ? error.name : String(error));
+			}),
+		);
 	}
 	return c.html(
 		<Page title="Check your email" nav={<Nav />}>

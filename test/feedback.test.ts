@@ -134,6 +134,52 @@ describe("sending feedback", () => {
 		});
 		expect(world.mails).toHaveLength(0);
 	});
+
+	it("catches a background sign-in email failure without rejecting waitUntil", async () => {
+		const world = await openShop();
+		const sam = world.openDevice();
+		await sam.submit(answers);
+		world.outside.afterMail = async () => {
+			throw new Error("synthetic email transport failure");
+		};
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const response = await sam.go("/sign-in", {
+				method: "POST",
+				body: new URLSearchParams({ email: "sam@example.com" }),
+			});
+			expect(response.status).toBe(200);
+			expect(await response.text()).toContain("Check your email");
+			expect(errors).toHaveBeenCalledWith("Sign-in email failed", "Error");
+		} finally {
+			errors.mockRestore();
+		}
+	});
+
+	it("catches a background batch delivery failure without rejecting waitUntil", async () => {
+		const world = await openShop();
+		const prepare = env.DB.prepare.bind(env.DB);
+		const dbSpy = vi.spyOn(env.DB, "prepare").mockImplementation((query: string) => {
+			if (query.includes("delivered_at IS NULL")) {
+				return {
+					bind: () => ({
+						all: () => Promise.reject(new Error("synthetic D1 failure")),
+					}),
+				} as unknown as D1PreparedStatement;
+			}
+			return prepare(query);
+		});
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const response = await world.dash("/works/merch/send", {});
+			expect(response.status).toBe(303);
+			expect(response.headers.get("location")).toBe("/");
+			expect(errors).toHaveBeenCalledWith("Batch delivery failed", "Error");
+		} finally {
+			dbSpy.mockRestore();
+			errors.mockRestore();
+		}
+	});
 });
 
 describe("from approval to Poppy", () => {

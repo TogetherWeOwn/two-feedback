@@ -8,7 +8,7 @@
 	},
 	"scripts": {
 		"bundle": "esbuild model/index.js --bundle --minify --format=esm --target=es2022 --external:/viewer.js --legal-comments=eof --outfile=public/model.js",
-		"check": "tsc --noEmit && biome ci . && vitest run",
+		"check": "tsc --noEmit && biome ci . && oxlint --type-aware && vitest run",
 		"dev": "wrangler dev",
 		"types": "wrangler types"
 	},
@@ -23,6 +23,8 @@
 		"@cloudflare/vitest-plugin": "1.13.2",
 		"@types/node": "^24.0.0",
 		"esbuild": "0.28.2",
+		"oxlint": "1.99.0",
+		"oxlint-tsgolint": "7.1.2000",
 		"typescript": "7.1.2",
 		"vitest": "^4.1.0",
 		"wrangler": "4.176.2"

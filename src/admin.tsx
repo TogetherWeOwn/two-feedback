@@ -673,7 +673,11 @@ admin.post("/works/:type/announce", async (c) => {
 
 admin.post("/works/:type/send", async (c) => {
 	await makeBatches(c.env.DB, c.req.param("type"));
-	c.executionCtx.waitUntil(deliverBatches(c.env));
+	c.executionCtx.waitUntil(
+		deliverBatches(c.env).catch((error: unknown) => {
+			console.error("Batch delivery failed", error instanceof Error ? error.name : String(error));
+		}),
+	);
 	return c.redirect("/", 303);
 });
 

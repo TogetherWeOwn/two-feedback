@@ -153,7 +153,7 @@ function start(page) {
 	addEventListener("online", () => page.isReady && saveSoon(0));
 	addEventListener("pagehide", () => {
 		if (page.isReady && !isSaving && Object.keys(unsent).length > 0) {
-			post(null, { keepalive: true });
+			void post(null, { keepalive: true });
 		}
 	});
 
