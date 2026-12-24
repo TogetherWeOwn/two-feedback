@@ -494,6 +494,52 @@ describe("email updates", () => {
 		expect(world.mails).toHaveLength(before + 2);
 	});
 
+	it.each([
+		{ label: "an empty string", reason: "" },
+		{ label: "a string", reason: "synthetic-secret" },
+		{ label: "an error", reason: new Error("synthetic-secret") },
+		{
+			label: "an object that can't become a string",
+			reason: {
+				toString() {
+					throw new Error("synthetic-secret");
+				},
+			},
+		},
+	])("stay unsent after failing with $label, and hold up nothing else", async ({ reason }) => {
+		vi.setSystemTime("2027-01-05T09:00:00Z");
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		const kim = world.openDevice();
+		await kim.submit(answers, { name: "Kim", email: "kim@example.com", updates: true });
+		await kim.open(world.linkFor("kim@example.com"));
+		await announce();
+		await world.invite({ name: "Alex" });
+		await env.DB.prepare("UPDATE links SET expires_at = 0").run();
+		expect(await count("links")).toBe(1);
+		const before = world.mails.length;
+		world.outside.afterMail = async () => {
+			world.outside.afterMail = async () => {};
+			throw reason;
+		};
+		await world.tick();
+
+		const tried = world.mails.slice(before).map((mail) => mail.to);
+		expect(tried.toSorted()).toEqual(["kim@example.com", "sam@example.com"]);
+		const { results } = await env.DB.prepare(
+			`SELECT p.email, a.sent_at, a.error FROM announcements a JOIN people p ON p.id = a.person_id
+			ORDER BY a.sent_at IS NOT NULL`,
+		).all();
+		expect(results).toEqual([
+			{ email: tried[0], sent_at: null, error: "The email was not sent" },
+			{ email: tried[1], sent_at: Date.now(), error: null },
+		]);
+		expect(await count("links")).toBe(0);
+
+		await world.tick(5);
+		expect(world.mails).toHaveLength(before + 2);
+	});
+
 	it("stop with one click from the mail app, which sends no origin", async () => {
 		const { world, sam, announce } = await subscriber();
 		await sam.open(world.linkFor("sam@example.com"));
