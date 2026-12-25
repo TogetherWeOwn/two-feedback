@@ -67,7 +67,12 @@ export const tokens = {
 export function openWorld() {
 	const mails: Sent[] = [];
 	const hooks: { batch: string; type: string }[] = [];
-	const outside = { poppyAnswers: true, isHuman: true, afterMail: async () => {} };
+	const outside = {
+		poppyAnswers: true,
+		isHuman: true,
+		beforePoppy: async () => {},
+		afterMail: async () => {},
+	};
 	const bindings = {
 		...env,
 		EMAIL: {
@@ -90,6 +95,7 @@ export function openWorld() {
 			return Response.json({ keys: [key] });
 		}
 		if (url === "https://poppy.test/hook") {
+			await outside.beforePoppy();
 			if (!outside.poppyAnswers) return new Response("Down", { status: 503 });
 			hooks.push(JSON.parse(String(init?.body)));
 			return new Response("OK");

@@ -55,8 +55,8 @@ export async function deliverBatches(env: Env) {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ batch: batch.id, type: batch.type }),
-		}).catch((error: unknown) => {
-			console.error("The batch was not delivered", batch.id, String(error));
+		}).catch(() => {
+			console.error("The batch was not delivered", batch.id);
 			return null;
 		});
 		if (!response?.ok) {
