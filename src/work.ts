@@ -131,7 +131,7 @@ export async function sendAnnouncements(env: Env) {
 		const mail = newsMail(row.title, row.description, `${env.SITE_URL}/${row.slug}`);
 		const error = await sendMail(env, row, mail).then(
 			() => null,
-			(problem: unknown) => String(problem),
+			() => "The email was not sent",
 		);
 		await env.DB.prepare("UPDATE announcements SET sent_at = ?, error = ? WHERE id = ?")
 			.bind(error ? null : Date.now(), error, row.id)
