@@ -281,8 +281,8 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 				quiet("Reset", reset),
 				document.fullscreenEnabled &&
 					quiet("Full screen", () => {
-						if (document.fullscreenElement) document.exitFullscreen();
-						else stage.requestFullscreen().catch(console.error);
+						if (document.fullscreenElement) void document.exitFullscreen().catch(console.error);
+						else void stage.requestFullscreen().catch(console.error);
 					}),
 			],
 			[

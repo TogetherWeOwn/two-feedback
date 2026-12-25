@@ -134,6 +134,116 @@ describe("sending feedback", () => {
 		});
 		expect(world.mails).toHaveLength(0);
 	});
+
+	it.each([
+		{
+			label: "Error",
+			reason: new Error("synthetic email transport failure"),
+			forbidden: ["synthetic email transport failure", "Error"],
+		},
+		{
+			label: "string",
+			reason: "synthetic-signin-secret-string",
+			forbidden: ["synthetic-signin-secret-string"],
+		},
+		{
+			label: "custom Error.name",
+			reason: Object.assign(new Error("synthetic detail"), {
+				name: "SyntheticSignInCustomName",
+			}),
+			forbidden: ["SyntheticSignInCustomName", "synthetic detail"],
+		},
+		{
+			label: "object with custom name and throwing toString",
+			reason: {
+				name: "SyntheticSignInObjectName",
+				toString() {
+					throw new Error("coerced");
+				},
+			},
+			forbidden: ["SyntheticSignInObjectName", "coerced"],
+		},
+	])(
+		"catches a background sign-in email rejection ($label) without rejecting waitUntil or logging rejected values",
+		async ({ label, reason, forbidden }) => {
+			const world = await openShop();
+			const sam = world.openDevice();
+			await sam.submit(answers);
+			world.outside.afterMail = () => Promise.reject(reason);
+			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+			try {
+				const response = await sam.go("/sign-in", {
+					method: "POST",
+					body: new URLSearchParams({ email: "sam@example.com" }),
+				});
+				expect(response.status, label).toBe(200);
+				expect(await response.text(), label).toContain("Check your email");
+				expect(errors.mock.calls, label).toEqual([["Sign-in email failed"]]);
+				const logged = JSON.stringify(errors.mock.calls);
+				for (const secret of forbidden) expect(logged, `${label}:${secret}`).not.toContain(secret);
+			} finally {
+				errors.mockRestore();
+			}
+		},
+	);
+
+	it.each([
+		{
+			label: "Error",
+			reason: new Error("synthetic D1 failure"),
+			forbidden: ["synthetic D1 failure", "Error"],
+		},
+		{
+			label: "string",
+			reason: "synthetic-batch-secret-string",
+			forbidden: ["synthetic-batch-secret-string"],
+		},
+		{
+			label: "custom Error.name",
+			reason: Object.assign(new Error("synthetic detail"), {
+				name: "SyntheticBatchCustomName",
+			}),
+			forbidden: ["SyntheticBatchCustomName", "synthetic detail"],
+		},
+		{
+			label: "object with custom name and throwing toString",
+			reason: {
+				name: "SyntheticBatchObjectName",
+				toString() {
+					throw new Error("coerced");
+				},
+			},
+			forbidden: ["SyntheticBatchObjectName", "coerced"],
+		},
+	])(
+		"catches a background batch delivery rejection ($label) without rejecting waitUntil or logging rejected values",
+		async ({ label, reason, forbidden }) => {
+			const world = await openShop();
+			const prepare = env.DB.prepare.bind(env.DB);
+			const dbSpy = vi.spyOn(env.DB, "prepare").mockImplementation((query: string) => {
+				if (query.includes("delivered_at IS NULL")) {
+					return {
+						bind: () => ({
+							all: () => Promise.reject(reason),
+						}),
+					} as unknown as D1PreparedStatement;
+				}
+				return prepare(query);
+			});
+			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+			try {
+				const response = await world.dash("/works/merch/send", {});
+				expect(response.status, label).toBe(303);
+				expect(response.headers.get("location"), label).toBe("/");
+				expect(errors.mock.calls, label).toEqual([["Batch delivery failed"]]);
+				const logged = JSON.stringify(errors.mock.calls);
+				for (const secret of forbidden) expect(logged, `${label}:${secret}`).not.toContain(secret);
+			} finally {
+				dbSpy.mockRestore();
+				errors.mockRestore();
+			}
+		},
+	);
 });
 
 describe("from approval to Poppy", () => {
