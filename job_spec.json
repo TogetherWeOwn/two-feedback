@@ -1,0 +1,18 @@
+{
+  "attempt": 1,
+  "environment": "github-hosted-ubuntu-24.04",
+  "job_identity": "job-fix-two-feedback-0dd56ef6a27-a1-4bf15da54e0e",
+  "mode": "patch",
+  "model": "gpt-6.3-astra",
+  "private_work": true,
+  "reasoning_effort": "high",
+  "ref_tag": "eng-queue-job-fix-two-feedback-0dd56ef6a278d3-r1",
+  "repo": "TogetherWeOwn/two-feedback",
+  "require_environment_measurement": true,
+  "require_isolation_checks": false,
+  "revision": "280cfc6bbf012dd27bea470aecc3adc6d42fde34",
+  "setup": "full",
+  "start_by": 1798308417,
+  "task": "job-fix-two-feedback-0dd56ef6a278d3-r1",
+  "timeout_seconds": 3600
+}
