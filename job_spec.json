@@ -1,0 +1,18 @@
+{
+  "attempt": 1,
+  "environment": "github-hosted-ubuntu-24.04",
+  "job_identity": "job-probe-two-feedback-46291b6bc-a1-4bb8c8386e1d",
+  "mode": "diagnose",
+  "model": "gpt-6.3-astra",
+  "private_work": true,
+  "reasoning_effort": "high",
+  "ref_tag": "eng-queue-job-probe-two-feedback-46291b6bc3f5b5-r1",
+  "repo": "TogetherWeOwn/two-feedback",
+  "require_environment_measurement": true,
+  "require_isolation_checks": false,
+  "revision": "280cfc6bbf012dd27bea470aecc3adc6d42fde34",
+  "setup": "full",
+  "start_by": 1798295442,
+  "task": "job-probe-two-feedback-46291b6bc3f5b5-r1",
+  "timeout_seconds": 3600
+}
