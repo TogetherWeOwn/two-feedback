@@ -604,6 +604,23 @@ describe("email updates", () => {
 		expect(world.mails).toHaveLength(before + 2);
 	});
 
+	it.each([24 * 60, 24 * 60 + 5])("resume after emails are off for %i minutes", async (minutes) => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		const updates = () => world.mails.slice(1).map((mail) => mail.subject);
+		await announce();
+		await world.dash("/settings", { emails: "off" });
+		await world.tick(minutes);
+		expect(updates()).toEqual([]);
+
+		await world.dash("/settings", { emails: "on" });
+		await world.tick();
+		expect(updates()).toEqual(["New to look at: Merch"]);
+		await announce();
+		await world.tick(5);
+		expect(updates()).toEqual(["New to look at: Merch", "New to look at: Merch"]);
+	});
+
 	it.each([
 		{ label: "an empty string", reason: "" },
 		{ label: "a string", reason: "synthetic-secret" },

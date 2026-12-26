@@ -114,9 +114,9 @@ export async function sendAnnouncements(env: Env) {
 	const next = env.DB.prepare(
 		`SELECT a.id, p.email, p.stop_token, t.slug, t.title, t.description
 		FROM announcements a JOIN people p ON p.id = a.person_id JOIN types t ON t.slug = a.type
-		WHERE a.sent_at IS NULL AND a.error IS NULL AND a.created_at > ? AND ${HEARS}
+		WHERE a.sent_at IS NULL AND a.error IS NULL AND ${HEARS}
 		LIMIT 1`,
-	).bind(Date.now() - DAY);
+	);
 	for (let sent = 0; sent < MAILS_PER_RUN; sent++) {
 		if (!(await isOn(env.DB, "emails"))) return;
 		const row = await next.first<{
