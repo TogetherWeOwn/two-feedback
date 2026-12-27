@@ -167,7 +167,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 					way.union(box);
 					sizes.push(box.getSize(new Vector3()));
 				};
-				poses.visit(look, { pose, count: 24, checkVisibility: true });
+				poses.visit(look, { pose, count: 24 });
 				const faces = sizes.map(facesOf);
 				const reach = way.getSize(new Vector3()).length();
 				const isNear = sizes.every((size) => size.length() > reach / 8);
