@@ -341,22 +341,23 @@ function start(page) {
 		for (const value of values.filter(Boolean)) counts.set(value, (counts.get(value) ?? 0) + 1);
 		return [...counts].sort(([a], [b]) => a.localeCompare(b));
 	};
-	const options = [
-		...new Map(
-			items.flatMap((item) => current(item).flatMap((v) => v.options)).map((o) => [o.value, o]),
-		).values(),
-	];
+	const options = items.flatMap(current).flatMap((v) => v.options);
+	const labels = new Set(options.map((option) => option.label));
+	const answerLabel = (version) => {
+		const { value } = answerTo(version.ref);
+		return version.options.find((option) => option.value === value)?.label;
+	};
 	const WHO = { private: "Only me", invited: "People I invite", public: "Anyone with the link" };
 
 	const SHOW = {
 		all: { label: "Everything", keeps: () => true },
 		done: { label: "What I answered", keeps: isAnswered },
 		...Object.fromEntries(
-			options.map(({ value, label }) => [
-				`is-${value}`,
+			[...labels].map((label) => [
+				`answer-${label}`,
 				{
 					label: `My answer: ${label}`,
-					keeps: (item) => current(item).some((v) => answerTo(v.ref).value === value),
+					keeps: (item) => current(item).some((v) => answerLabel(v) === label),
 				},
 			]),
 		),
@@ -383,6 +384,9 @@ function start(page) {
 		const base = asked.size > 0 ? {} : remembered;
 		for (const name of Object.keys(START))
 			view[name] = asked.get(name) ?? base[name] ?? START[name];
+		// Old bookmarks used the value and showed the last label for that value.
+		const old = options.findLast((option) => view.show === `is-${option.value}`);
+		if (old) view.show = `answer-${old.label}`;
 		if (!SHOW[view.show]) view.show = "all";
 		if (!SORT[view.sort]) view.sort = "new";
 	}
