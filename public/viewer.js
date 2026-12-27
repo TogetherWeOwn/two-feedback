@@ -26,7 +26,7 @@ export const quiet = (textContent, onclick, props = {}) =>
 function openWindow(label, tools, stage) {
 	const dialog = make(
 		"dialog",
-		{ className: "viewer", ariaLabel: label },
+		{ className: "viewer", ariaLabel: label, tabIndex: -1 },
 		make(
 			"header",
 			{ className: "viewer-top" },
@@ -35,9 +35,19 @@ function openWindow(label, tools, stage) {
 		),
 		stage,
 	);
+	const keys = new AbortController();
+	const keepKeys = (event) => {
+		if (!dialog.open || (event.target !== globalThis && dialog.contains(event.target))) return;
+		event.stopImmediatePropagation();
+		dialog.focus({ preventScroll: true });
+	};
 	// The page underneath has keys of its own.
 	dialog.addEventListener("keydown", (event) => event.stopPropagation());
-	dialog.addEventListener("close", () => dialog.remove());
+	globalThis.addEventListener?.("keydown", keepKeys, { capture: true, signal: keys.signal });
+	dialog.addEventListener("close", () => {
+		keys.abort();
+		dialog.remove();
+	});
 	document.body.append(dialog);
 	dialog.showModal();
 	return dialog;
@@ -55,9 +65,10 @@ export function openPictures(pictures, start = 0) {
 	const stage = make("div", { className: "viewer-stage" }, image);
 	const caption = make("p", { data: { "aria-live": "polite" } });
 	const size = make("output");
-	const step = (by, label) => quiet(label, () => go(by), { hidden: pictures.length < 2 });
-	const back = step(-1, "Back");
-	const next = step(1, "Next");
+	const step = (by, label, disabled) =>
+		quiet(label, () => go(by), { hidden: pictures.length < 2, disabled });
+	const back = step(-1, "Back", start === 0);
+	const next = step(1, "Next", start === pictures.length - 1);
 
 	const wide = () => stage.clientWidth / image.naturalWidth;
 	/** The whole picture on the stage. A tiny one doesn't grow until it's a blur. */
@@ -116,8 +127,12 @@ export function openPictures(pictures, start = 0) {
 		const { src, full, alt } = pictures[at];
 		const count = pictures.length > 1 ? `${at + 1} of ${pictures.length}. ` : "";
 		caption.textContent = count + alt;
+		const losingFocus =
+			(at === 0 && document.activeElement === back) ||
+			(at === pictures.length - 1 && document.activeElement === next);
 		back.disabled = at === 0;
 		next.disabled = at === pictures.length - 1;
+		if (losingFocus) dialog.focus({ preventScroll: true });
 		isFitted = true;
 		stage.classList.add("waiting");
 		stage.dataset.note = "Loading";
