@@ -93,9 +93,10 @@ async function coversOf(c: C, viewer: Viewer) {
 			SELECT i.type, i.slug, ROW_NUMBER() OVER (PARTITION BY i.type ORDER BY v.made DESC, i.title) AS nth
 			FROM items i JOIN versions v ON v.item_id = i.id
 			WHERE i.visibility IN (SELECT value FROM json_each(?)) AND i.kind <> 'Sketch'
+			AND v.is_held <= ?
 		) WHERE nth = 1`,
 	)
-		.bind(mayOpen(viewer))
+		.bind(mayOpen(viewer), viewer.person?.is_owner ?? 0)
 		.all<{ type: string; slug: string }>();
 	const covers = await Promise.all(
 		results.map(async ({ type, slug }) => {
