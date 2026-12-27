@@ -27,18 +27,36 @@ const viewerRun = Math.random().toString(36).slice(2);
 let viewerStep = 0;
 let openViewer = null;
 
-// Reload restores the viewer's history entry without its dialog. Return to the item.
-if (globalThis.history?.state?.viewer) history.back();
+// A viewer's history entry stays behind without its dialog, and nothing opens it again.
+const isLeftOver = () => !openViewer && Boolean(history.state?.viewer);
+let isReturning = false;
+
+/** Goes back to the item, past every entry the viewer left. */
+function returnToItem() {
+	isReturning = true;
+	history.back();
+}
+
+// A reload, or Back from a later page, can land on such an entry.
+if (globalThis.history && isLeftOver()) returnToItem();
+globalThis.addEventListener?.("pageshow", (event) => {
+	if (event.persisted && isLeftOver()) returnToItem();
+});
 
 globalThis.addEventListener?.("popstate", (event) => {
 	if (openViewer) {
 		if (history.state?.viewer !== openViewer.step) openViewer.close();
 		return;
 	}
-	if (history.state?.viewer) {
-		event.stopImmediatePropagation();
-		history.back();
+	if (!isLeftOver()) {
+		isReturning = false;
+		return;
 	}
+	event.stopImmediatePropagation();
+	// Forward from the item continues to a later page, if there is one.
+	const isForward = !isReturning && history.length > history.state.length;
+	isReturning = true;
+	history.go(isForward ? 1 : -1);
 });
 
 /** A window over everything else. Escape and the browser's back button close it too. */
@@ -57,6 +75,8 @@ function openWindow(label, tools, stage) {
 	const step = `${viewerRun}:${++viewerStep}`;
 	const base = history.state && typeof history.state === "object" ? history.state : null;
 	history.pushState({ ...base, viewer: step }, "", location.href);
+	// The entry is the last one now. A longer history later means that a page follows it.
+	history.replaceState({ ...history.state, length: history.length }, "", location.href);
 	openViewer = { step, close: () => dialog.close() };
 	const keys = new AbortController();
 	const keepKeys = (event) => {
@@ -80,7 +100,7 @@ function openWindow(label, tools, stage) {
 		keys.abort();
 		if (openViewer?.step === step) openViewer = null;
 		dialog.remove();
-		if (history.state?.viewer === step) history.back();
+		if (history.state?.viewer === step) returnToItem();
 	});
 	document.body.append(dialog);
 	dialog.showModal();

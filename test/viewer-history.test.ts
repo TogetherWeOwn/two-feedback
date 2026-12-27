@@ -287,12 +287,15 @@ function createBrowser(
 		pending.push(() => {
 			const target = index + delta;
 			if (target < 0 || target >= entries.length) return;
+			const returns = !entries[index]?.sameDoc;
 			index = target;
 			const entry = entries[index];
 			assert.isDefined(entry);
 			location.href = entry.url;
 			if (!entry.sameDoc) return;
-			const event = new FakeEvent("popstate");
+			const event = returns
+				? Object.assign(new FakeEvent("pageshow"), { persisted: true })
+				: new FakeEvent("popstate");
 			event.target = doc.window;
 			doc.window.dispatch(event);
 		});
@@ -334,6 +337,7 @@ function createBrowser(
 		forward() {
 			traverse(1);
 		},
+		go: traverse,
 	};
 
 	const root = Object.assign(doc.createElement("div"), {
@@ -385,6 +389,12 @@ function createBrowser(
 		history,
 		entries,
 		index: () => index,
+		visit(path: string) {
+			const url = new URL(path, location).href;
+			entries.splice(index + 1, entries.length, { state: null, url, sameDoc: false });
+			index = entries.length - 1;
+			location.href = url;
+		},
 		viewer,
 		closer,
 		viewerCount: () =>
@@ -787,4 +797,63 @@ it("leaves the dashboard item on the first Back after reloading a picture", asyn
 	expect(fresh.location.pathname).toBe("/works/merch/alpha");
 	await fresh.back();
 	expect(fresh.location.pathname).toBe("/works");
+});
+
+for (const { source, open } of [
+	{
+		source: "grid",
+		async open() {
+			const page = await openSite();
+			page.openItem("Alpha");
+			return page;
+		},
+	},
+	{ source: "shared link", open: () => openSite(["/", "/merch/alpha"]) },
+	{ source: "dashboard", open: openDashboardItem },
+]) {
+	for (const reload of [false, true]) {
+		it(`Forward reaches the later page from a ${source} item ${reload ? "after a reload" : "once Back closed the picture"}`, async () => {
+			const page = await open();
+			const item = { index: page.index(), path: page.location.pathname };
+			page.openPicture();
+			page.visit("/away");
+			await page.back();
+			expect(page.viewer()?.open).toBe(true);
+
+			const now = reload ? await page.reload() : page;
+			if (!reload) await now.back();
+			expect({ index: now.index(), viewers: now.viewerCount() }).toEqual({
+				index: item.index,
+				viewers: 0,
+			});
+			await now.forward();
+			expect(now.location.pathname).toBe("/away");
+
+			// Coming back shows the item, and the next Back leaves it.
+			await now.back();
+			expect({ index: now.index(), path: now.location.pathname }).toEqual(item);
+			await now.back();
+			expect(now.index()).toBe(item.index - 1);
+		});
+	}
+}
+
+it("returns to the item when an entry of an embedded page follows the closed viewer", async () => {
+	const page = await openSite();
+	page.openItem("Alpha");
+	const item = page.index();
+	page.openOpener("Open and try it");
+	// A link inside the page adds an entry that carries the viewer's state.
+	const own = page.entries.at(-1);
+	assert.isDefined(own);
+	page.entries.push(structuredClone(own));
+	page.history.go(1);
+	await page.settle();
+	page.viewerButton("Close")?.click();
+	await page.settle();
+	expect(page.index()).toBe(item);
+	await page.forward();
+	expect(page.index()).toBe(item);
+	await page.back();
+	expect(page.location.pathname).toBe("/merch");
 });
