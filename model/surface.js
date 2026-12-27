@@ -2,8 +2,7 @@
 import { DoubleSide, MeshBasicMaterial, MeshStandardMaterial } from "three";
 import { LAYERS } from "./probe.js";
 
-const CLAY = { shape: "#b9aea4", lines: "#2a2523" };
-const LINE = "#ffb765";
+const COLOR = { shape: "#b9aea4", lines: "#2a2523", edges: "#ffb765" };
 
 const isGlass = ({ transparent, transmission }) => transparent || transmission > 0;
 
@@ -11,40 +10,53 @@ const isGlass = ({ transparent, transmission }) => transparent || transmission >
  * The same surface in one color, without its pictures. Leaves and glass keep their outline and stay
  * see-through, because that is part of the shape.
  */
-function plain(material, color) {
-	const { side, alphaTest, transparent, opacity, depthWrite, flatShading } = material;
-	const clay = new MeshStandardMaterial({
-		...{ side, alphaTest, transparent, opacity, depthWrite, flatShading },
-		color,
-		roughness: 0.75,
+function plain(material, pass) {
+	const { side, alphaTest, transparent, opacity, depthWrite, vertexColors } = material;
+	const surface = {
+		...{ side, alphaTest, transparent, opacity, depthWrite, vertexColors },
+		color: COLOR[pass],
 		map: transparent || alphaTest > 0 ? material.map : null,
-		// The lines are drawn over it.
-		polygonOffset: true,
-		polygonOffsetFactor: 1,
-		polygonOffsetUnits: 1,
-	});
+	};
+	const clay =
+		pass === "edges"
+			? new MeshBasicMaterial({ ...surface, wireframe: true })
+			: new MeshStandardMaterial({
+					...surface,
+					flatShading: material.flatShading,
+					roughness: 0.75,
+					// The lines are drawn over it.
+					polygonOffset: true,
+					polygonOffsetFactor: 1,
+					polygonOffsetUnits: 1,
+				});
 	clay.onBeforeCompile = (shader) => {
 		shader.fragmentShader = shader.fragmentShader.replace(
 			"#include <color_fragment>",
-			"diffuseColor.rgb = diffuse;",
+			"#include <color_fragment>\ndiffuseColor.rgb = diffuse;",
 		);
 	};
 	return clay;
 }
 
 export function makeSurface(renderer, scene, camera, meshes) {
-	const clays = { shape: new Map(), lines: new Map() };
-	const lines = new MeshBasicMaterial({ wireframe: true, color: LINE });
+	const clays = { shape: new Map(), lines: new Map(), edges: new Map() };
 	const hidden = new Set();
 	let look = [];
 	let kind = "finished";
 
-	function dress() {
+	function paint(pass) {
+		const clay = clays[pass];
 		for (const [at, mesh] of meshes.entries()) {
 			const own = look[at];
-			const clay = clays[kind];
-			if (clay && !clay.has(own)) clay.set(own, plain(own, CLAY[kind]));
+			if (clay && !clay.has(own)) clay.set(own, plain(own, pass));
 			mesh.material = clay?.get(own) ?? own;
+		}
+	}
+
+	function dress() {
+		paint(kind);
+		for (const [at, mesh] of meshes.entries()) {
+			const own = look[at];
 			mesh.castShadow = !isGlass(own) || own.alphaTest > 0;
 			mesh.receiveShadow = true;
 			mesh.layers.disableAll();
@@ -79,11 +91,11 @@ export function makeSurface(renderer, scene, camera, meshes) {
 			renderer.render(scene, camera);
 			if (kind !== "lines") return;
 			camera.layers.set(LAYERS.model);
-			scene.overrideMaterial = lines;
+			paint("edges");
 			renderer.autoClear = false;
 			renderer.render(scene, camera);
 			renderer.autoClear = true;
-			scene.overrideMaterial = null;
+			paint(kind);
 		},
 	};
 }
