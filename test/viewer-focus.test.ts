@@ -83,6 +83,10 @@ class FakeNode {
 		}
 	}
 
+	listenerCount(type: string) {
+		return this.listeners.get(type)?.length ?? 0;
+	}
+
 	contains(node: unknown): boolean {
 		if (node === this) return true;
 		let current = (node as FakeNode | null)?.parent ?? null;
@@ -94,9 +98,17 @@ class FakeNode {
 	}
 }
 
+type KeyModifiers = {
+	shiftKey?: boolean;
+	ctrlKey?: boolean;
+	metaKey?: boolean;
+	altKey?: boolean;
+};
+
 class KeyEvent {
 	readonly type: string;
 	readonly key: string;
+	shiftKey = false;
 	ctrlKey = false;
 	metaKey = false;
 	altKey = false;
@@ -105,9 +117,13 @@ class KeyEvent {
 	immediateStopped = false;
 	defaultPrevented = false;
 
-	constructor(type: string, key = "") {
+	constructor(type: string, key = "", modifiers: KeyModifiers = {}) {
 		this.type = type;
 		this.key = key;
+		this.shiftKey = Boolean(modifiers.shiftKey);
+		this.ctrlKey = Boolean(modifiers.ctrlKey);
+		this.metaKey = Boolean(modifiers.metaKey);
+		this.altKey = Boolean(modifiers.altKey);
 	}
 
 	preventDefault() {
@@ -397,7 +413,17 @@ async function openFeedbackItem(slug: "alpha" | "beta" = "alpha") {
 	await import("../public/items.js");
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-	function press(key: string) {
+	function focusableIn(dialog: FakeElement) {
+		return dialog.findAll(
+			(el) =>
+				el !== dialog &&
+				!el.hidden &&
+				!el.disabled &&
+				(el.tag === "button" || el.tag === "a" || (el.tabIndex ?? -1) >= 0),
+		);
+	}
+
+	function press(key: string, modifiers: KeyModifiers = {}) {
 		const target = doc.activeElement;
 		const path: FakeNode[] = [];
 		let node: FakeNode | null = target;
@@ -405,15 +431,60 @@ async function openFeedbackItem(slug: "alpha" | "beta" = "alpha") {
 			path.unshift(node);
 			node = node.parent;
 		}
-		const event = new KeyEvent("keydown", key);
+		const event = new KeyEvent("keydown", key, modifiers);
 		event.target = target;
 		for (const current of path) {
 			current.invoke("keydown", event, true);
-			if (event.cancelBubble) return;
+			if (event.cancelBubble) break;
 		}
-		for (const current of [...path].reverse()) {
-			current.invoke("keydown", event, false);
-			if (event.cancelBubble) return;
+		if (!event.cancelBubble) {
+			for (const current of [...path].reverse()) {
+				current.invoke("keydown", event, false);
+				if (event.cancelBubble) break;
+			}
+		}
+		if (event.defaultPrevented) return event;
+		if (key === "Enter" && target.tag === "button") {
+			target.click();
+		} else if (key === "Tab") {
+			const modal = viewer();
+			if (modal?.open) {
+				const items = focusableIn(modal);
+				const now = doc.activeElement;
+				if (modifiers.shiftKey) {
+					if (now === doc.body) {
+						items.at(-1)?.focus();
+					} else if (now === modal || now === items[0]) {
+						doc.activeElement = doc.body;
+					} else {
+						const at = items.indexOf(now);
+						if (at > 0) items[at - 1]?.focus();
+						else doc.activeElement = doc.body;
+					}
+				} else if (now === doc.body || now === modal) {
+					items[0]?.focus();
+				} else {
+					const at = items.indexOf(now);
+					if (at >= 0 && at < items.length - 1) items[at + 1]?.focus();
+					else doc.activeElement = doc.body;
+				}
+			}
+		}
+		return event;
+	}
+
+	function pressShiftTab() {
+		press("Shift", { shiftKey: true });
+		press("Tab", { shiftKey: true });
+	}
+
+	async function waitFor<T>(read: () => T | undefined): Promise<T> {
+		const deadline = Date.now() + 5000;
+		for (;;) {
+			const value = read();
+			if (value !== undefined) return value;
+			if (Date.now() > deadline) throw new Error("Timed out waiting for viewer state");
+			await setImmediate();
 		}
 	}
 
@@ -433,6 +504,13 @@ async function openFeedbackItem(slug: "alpha" | "beta" = "alpha") {
 		viewerCaption,
 		viewerButton,
 		press,
+		pressShiftTab,
+		waitFor,
+		activeLabel() {
+			const active = doc.activeElement;
+			return active.tag === "button" ? active.textContent : active.tag;
+		},
+		windowKeydownListeners: () => doc.window.listenerCount("keydown"),
 		openPicture(at: number) {
 			const links = closer()?.findAll((el) => el.tag === "a" && el.className === "opens") ?? [];
 			const link = links[at];
@@ -456,6 +534,7 @@ it("keeps ArrowRight and number keys in the picture viewer when opening picture 
 	const page = await openFeedbackItem();
 	page.openPicture(0);
 	expect(page.viewerCaption()).toBe("1 of 2. Alpha front");
+	expect(page.activeLabel()).toBe("Next");
 
 	page.press("ArrowRight");
 	page.press("1");
@@ -468,6 +547,60 @@ it("keeps ArrowRight and number keys in the picture viewer when opening picture 
 		path: "/merch/alpha",
 		answers: {},
 	});
+});
+
+it("focuses Next on picture 1 so Enter advances immediately and Shift+Tab wraps cleanly", async () => {
+	const page = await openFeedbackItem();
+	page.openPicture(0);
+	page.press("Enter");
+	expect(page.viewerCaption()).toBe("2 of 2. Alpha back");
+	expect(page.activeLabel()).toBe("dialog");
+
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("body");
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("Close");
+});
+
+it("lets Shift+Tab wrap past Back in one body stop while still blocking item keys on body", async () => {
+	const page = await openFeedbackItem();
+	page.openPicture(1);
+	expect(page.activeLabel()).toBe("Back");
+
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("body");
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("Close");
+
+	page.viewerButton("Back")?.focus();
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("body");
+	page.press("ArrowRight");
+	page.press("1");
+	expect({
+		path: page.location.pathname,
+		answers: await page.flushSaved(),
+	}).toEqual({
+		path: "/merch/alpha",
+		answers: {},
+	});
+});
+
+it("does not intercept browser modifier chords when focus is on body", async () => {
+	const page = await openFeedbackItem();
+	page.openPicture(1);
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("body");
+
+	const seen: string[] = [];
+	page.doc.window.addEventListener("keydown", (event) => {
+		seen.push((event as unknown as KeyEvent).key);
+	});
+	page.press("a", { ctrlKey: true });
+	page.press("r", { metaKey: true });
+	page.press("ArrowLeft", { altKey: true });
+	expect(seen).toEqual(["a", "r", "ArrowLeft"]);
+	expect(page.activeLabel()).toBe("body");
 });
 
 it("keeps focus and keys in the picture viewer after clicking Next to the last picture", async () => {
@@ -520,11 +653,14 @@ it("keeps keys out of the item behind the 3D viewer while retrying after a load 
 	inspectModel.mockRejectedValueOnce(new Error("boom")).mockReturnValueOnce(new Promise(() => {}));
 	const page = await openFeedbackItem();
 	page.openModel();
-	await setImmediate();
-	const retry = page.viewerButton("Try again");
-	assert.isDefined(retry);
+	const retry = await page.waitFor(() => page.viewerButton("Try again"));
 	retry.click();
 
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("Close");
+
+	page.pressShiftTab();
+	expect(page.activeLabel()).toBe("body");
 	page.press("ArrowRight");
 	page.press("1");
 	expect({
@@ -536,10 +672,13 @@ it("keeps keys out of the item behind the 3D viewer while retrying after a load 
 	});
 });
 
-it("restores item keyboard shortcuts after the picture viewer closes", async () => {
+it("restores item keyboard shortcuts and removes the window listener after the viewer closes", async () => {
 	const page = await openFeedbackItem();
+	const baselineListeners = page.windowKeydownListeners();
 	page.openPicture(0);
+	expect(page.windowKeydownListeners()).toBe(baselineListeners + 1);
 	page.viewer()?.close();
+	expect(page.windowKeydownListeners()).toBe(baselineListeners);
 
 	page.press("ArrowRight");
 	page.press("1");

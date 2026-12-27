@@ -22,6 +22,8 @@ export const onPlainClick = (act) => (event) => {
 export const quiet = (textContent, onclick, props = {}) =>
 	make("button", { type: "button", className: "quiet", textContent, onclick, ...props });
 
+const PASS_KEYS = new Set(["Tab", "Escape", "Shift", "Control", "Meta", "Alt", "AltGraph"]);
+
 /** A window over everything else. Escape and the phone's own back button close it too. */
 function openWindow(label, tools, stage) {
 	const dialog = make(
@@ -37,7 +39,16 @@ function openWindow(label, tools, stage) {
 	);
 	const keys = new AbortController();
 	const keepKeys = (event) => {
-		if (!dialog.open || (event.target !== globalThis && dialog.contains(event.target))) return;
+		if (
+			!dialog.open ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.altKey ||
+			PASS_KEYS.has(event.key) ||
+			(event.target !== globalThis && dialog.contains(event.target))
+		) {
+			return;
+		}
 		event.stopImmediatePropagation();
 		dialog.focus({ preventScroll: true });
 	};
