@@ -10,6 +10,7 @@ const api = { items: `/api/items/${type}`, feedback: `/api/feedback/${type}` };
 const STORE = `feedback/${type}`;
 const VIEW = `view/${type}`;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+const cutoff = Date.now() - WEEK;
 
 /** Storage can be refused in private windows. Answers then live until the page closes. */
 function stored(storage, key) {
@@ -28,10 +29,21 @@ function store(storage, key, value) {
 	}
 }
 
+function storedAnswers(key) {
+	const draft = stored(localStorage, key);
+	if (!draft) return;
+	if (draft.savedAt > cutoff) return draft.answers;
+	try {
+		localStorage.removeItem(key);
+	} catch {
+		// See stored.
+	}
+}
+
 function clearOldAnswers() {
 	try {
 		for (const key of Object.keys(localStorage).filter((name) => name.startsWith("feedback/"))) {
-			if (!(stored(localStorage, key)?.savedAt > Date.now() - WEEK)) localStorage.removeItem(key);
+			storedAnswers(key);
 		}
 	} catch {
 		// See stored.
@@ -51,7 +63,7 @@ function start(page) {
 
 	// ---- Answers -----------------------------------------------------------------------------
 
-	const unsent = readDrafts(stored(localStorage, STORE)?.answers, items, page.hasPairs);
+	const unsent = readDrafts(storedAnswers(STORE), items, page.hasPairs);
 	// A product can be withdrawn before a pick of it was sent. The site would refuse it.
 	for (const [ref, answer] of Object.entries(unsent)) {
 		if (!ref.endsWith("/@interest")) continue;
