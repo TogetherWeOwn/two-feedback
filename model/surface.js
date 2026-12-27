@@ -12,9 +12,9 @@ const isGlass = ({ transparent, transmission }) => transparent || transmission >
  * see-through, because that is part of the shape.
  */
 function plain(material, color) {
-	const { side, alphaTest, transparent, opacity, depthWrite, flatShading, vertexColors } = material;
+	const { side, alphaTest, transparent, opacity, depthWrite, flatShading } = material;
 	const clay = new MeshStandardMaterial({
-		...{ side, alphaTest, transparent, opacity, depthWrite, flatShading, vertexColors },
+		...{ side, alphaTest, transparent, opacity, depthWrite, flatShading },
 		color,
 		roughness: 0.75,
 		map: transparent || alphaTest > 0 ? material.map : null,
@@ -26,7 +26,7 @@ function plain(material, color) {
 	clay.onBeforeCompile = (shader) => {
 		shader.fragmentShader = shader.fragmentShader.replace(
 			"#include <color_fragment>",
-			"#include <color_fragment>\ndiffuseColor.rgb = diffuse;",
+			"diffuseColor.rgb = diffuse;",
 		);
 	};
 	return clay;
