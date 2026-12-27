@@ -238,13 +238,14 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 		);
 		const moves = model.poses.some(({ isStill }) => !isStill);
 
+		const lookFailed = "This look didn't load. Try it again.";
 		let lookAsked = looks.start;
 		async function wear(at) {
 			lookAsked = at;
 			view.dataset.note = "Loading this look";
 			const materials = await looks.load(at).catch(() => null);
 			if (signal.aborted || lookAsked !== at) return;
-			view.dataset.note = materials ? "" : "This look didn't load. Try it again.";
+			view.dataset.note = materials ? "" : lookFailed;
 			if (materials) surface.wear(materials);
 			loop.ask();
 		}
@@ -329,7 +330,10 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 		setLight(firstLight);
 		light.turn(LIGHT_FROM);
 		focus();
-		if (looks.names.length > 0 && looks.start < 0) surface.wear(await looks.load(0));
+		if (looks.names.length > 0) {
+			if (looks.start < 0) await wear(0);
+			else if (looks.missingPictures) view.dataset.note = lookFailed;
+		}
 		await renderer.compileAsync(scene, camera);
 		signal.throwIfAborted();
 		stage.replaceChildren(view, panel);
@@ -339,7 +343,7 @@ export async function inspect(stage, { src, alt }, { signal, onProgress, onLost 
 		const isTouch = matchMedia("(pointer: coarse)").matches;
 		// Safari would draw a frame around it, also for someone who has no keys.
 		canvas.focus({ preventScroll: true, ...(isTouch && { focusVisible: false }) });
-		view.dataset.note = isTouch
+		view.dataset.note ||= isTouch
 			? "Drag, pinch or double tap"
 			: "Drag to turn, scroll to zoom, double click to look closely";
 	}

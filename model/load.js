@@ -26,10 +26,13 @@ async function readPicture(bytes, type) {
  * Reads the pictures straight from the file. The loader would give each one a `blob:` address
  * first, and the site's policy would have to allow those.
  */
-const ownPictures = (pictures) => (parser) => {
+const ownPictures = (pictures, failedMaterials) => (parser) => {
 	const { images = [] } = parser.json;
 	const sources = [];
-	parser.loadImageSource = async (at) => {
+	let opening = true;
+	// Decode first. Three.js otherwise caches a failed picture as a successful null texture.
+	const loadTextureImage = parser.loadTextureImage.bind(parser);
+	parser.loadTextureImage = async (index, at, loader) => {
 		const { bufferView, mimeType } = images[at];
 		sources[at] ??= parser
 			.getDependency("bufferView", bufferView)
@@ -38,12 +41,45 @@ const ownPictures = (pictures) => (parser) => {
 				pictures.push(picture);
 				return new TextureSource(picture);
 			});
+		try {
+			await sources[at];
+		} catch (error) {
+			sources[at] = null;
+			parser.cache.remove(`texture:${index}`);
+			throw error;
+		}
+		return loadTextureImage(index, at, loader);
+	};
+	parser.loadImageSource = async (at) => {
 		const texture = new Texture();
 		texture.source = await sources[at];
 		texture.needsUpdate = true;
 		return texture;
 	};
-	return { name: "own-pictures" };
+	// Three.js builds every scene on opening. Keep the rest of a material if a picture fails.
+	// The material inherits its parameters' userData, so we can identify it before it is cloned.
+	const failures = new WeakMap();
+	const assignTexture = parser.assignTexture.bind(parser);
+	parser.assignTexture = (params, ...args) =>
+		assignTexture(params, ...args).catch((error) => {
+			params.userData ??= {};
+			failures.set(params.userData, error);
+			return null;
+		});
+	return {
+		name: "own-pictures",
+		afterRoot() {
+			opening = false;
+		},
+		async loadMaterial(at) {
+			const material = await parser.loadMaterial(at);
+			if (!failures.has(material.userData)) return material;
+			parser.cache.remove(`material:${at}`);
+			if (!opening) throw failures.get(material.userData);
+			failedMaterials.add(at);
+			return material;
+		},
+	};
 };
 
 /** Downloads a file and says how much of it is here, from 0 to 1. */
@@ -68,24 +104,26 @@ async function download(src, signal, onProgress) {
  * The looks in the file, such as "Realistic" and "Painted". A look is a list with one material for
  * each mesh, in the same order.
  */
-function looksOf({ parser, userData }, meshes) {
+function looksOf({ parser, userData }, meshes, failedMaterials) {
 	const variants = userData.gltfExtensions?.KHR_materials_variants?.variants ?? [];
 	const worn = meshes.map((mesh) => {
 		const { meshes: at, primitives } = parser.associations.get(mesh) ?? {};
 		const first = parser.json.meshes[at]?.primitives[primitives].material;
 		const { mappings = [] } = mesh.userData.gltfExtensions?.KHR_materials_variants ?? {};
 		const inLook = (look) => mappings.find(({ variants }) => variants.includes(look))?.material;
-		return { first, own: mesh.material, looks: variants.map((_, look) => inLook(look) ?? first) };
+		const own = failedMaterials.has(first) ? null : mesh.material;
+		return { first, own, looks: variants.map((_, look) => inLook(look) ?? first) };
 	});
 	return {
 		names: variants.map(({ name }) => name),
+		missingPictures: worn.some(({ own }) => !own),
 		start: variants.findIndex((_, look) => worn.every(({ first, looks }) => looks[look] === first)),
 		/** The pictures of a look only load when someone asks for it. */
 		load: (look) =>
 			Promise.all(
 				meshes.map(async ({ geometry }, at) => {
 					const { first, own, looks } = worn[at];
-					if (looks[look] === first) return own;
+					if (looks[look] === first && own) return own;
 					const wearer = {
 						geometry,
 						material: await parser.getDependency("material", looks[look]),
@@ -107,8 +145,10 @@ const holdsStill = (clip) =>
 export async function loadModel(src, signal, onProgress) {
 	const file = await download(src, signal, onProgress);
 	const pictures = [];
-	const gltf = await new GLTFLoader().register(ownPictures(pictures)).parseAsync(file, "");
-	const { scene, animations, userData } = gltf;
+	const failedMaterials = new Set();
+	const loader = new GLTFLoader().register(ownPictures(pictures, failedMaterials));
+	const gltf = await loader.parseAsync(file, "");
+	const { scene, animations } = gltf;
 	const meshes = [];
 	const extra = [];
 	const parts = new Map();
@@ -128,7 +168,7 @@ export async function loadModel(src, signal, onProgress) {
 		scene,
 		meshes,
 		parts,
-		looks: looksOf({ parser: gltf.parser, userData }, meshes),
+		looks: looksOf(gltf, meshes, failedMaterials),
 		poses: animations.map((clip) => ({ clip, isStill: holdsStill(clip) })),
 		view: { around: view.around ?? 30, up: view.up ?? 12, light: view.light ?? light },
 		dispose() {
