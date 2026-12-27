@@ -823,7 +823,9 @@ function start(page) {
 	}
 
 	function move(by) {
-		const item = list[list.indexOf(shown.item) + by];
+		const at = list.indexOf(shown.item);
+		if (at < 0) return;
+		const item = list[at + by];
 		if (!item) return;
 		history.replaceState(history.state, "", addressOf(item) + filterQuery());
 		show(item);
