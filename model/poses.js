@@ -1,5 +1,5 @@
 // The poses and movements in a model. One blends into the next.
-import { AnimationMixer, MathUtils } from "three";
+import { AnimationMixer, InterpolateDiscrete, MathUtils } from "three";
 
 /** Thousandths of a second. */
 const BLEND = 280;
@@ -25,13 +25,24 @@ export function makePoses(scene, poses) {
 	}
 
 	/** Runs `look` at a few moments of a pose or movement, and puts everything back. */
-	function visit(look, { pose = chosen, count = 8 } = {}) {
+	function visit(look, { pose = chosen, count = 8, checkVisibility = false } = {}) {
 		const before = actions.map(({ weight, time }) => ({ weight, time }));
 		for (const [at, action] of actions.entries()) action.setEffectiveWeight(Number(at === pose));
-		const moments = canMove(pose) ? count : 1;
-		for (let at = 0; at < moments; at++) {
-			const action = actions[pose];
-			if (action) action.time = (at / moments) * action.getClip().duration;
+		const action = actions[pose];
+		const moments = new Set([0]);
+		if (canMove(pose)) {
+			const { duration, tracks } = action.getClip();
+			for (let at = 1; at < count; at++) moments.add((at / count) * duration);
+			if (checkVisibility) {
+				for (const track of tracks) {
+					if (!track.name.endsWith(".scale") || track.getInterpolation() !== InterpolateDiscrete)
+						continue;
+					for (const time of track.times) if (time < duration) moments.add(time);
+				}
+			}
+		}
+		for (const time of moments) {
+			if (action) action.time = time;
 			mixer.update(0);
 			scene.updateMatrixWorld(true);
 			look();
