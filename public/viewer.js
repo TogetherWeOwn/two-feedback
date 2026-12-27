@@ -27,6 +27,9 @@ const viewerRun = Math.random().toString(36).slice(2);
 let viewerStep = 0;
 let openViewer = null;
 
+// Reload restores the viewer's history entry without its dialog. Return to the item.
+if (globalThis.history?.state?.viewer) history.back();
+
 globalThis.addEventListener?.("popstate", (event) => {
 	if (openViewer) {
 		if (history.state?.viewer !== openViewer.step) openViewer.close();

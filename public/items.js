@@ -1148,7 +1148,7 @@ function start(page) {
 	paintBar();
 	const asked = byId.get(location.pathname.split("/")[2]);
 	if (asked) {
-		history.replaceState(null, "", location.href);
+		if (!history.state?.viewer) history.replaceState(null, "", location.href);
 		show(asked);
 	}
 	if (page.isReady && Object.keys(unsent).length > 0) saveSoon();
