@@ -565,6 +565,7 @@ function start(page) {
 	const closer = make("dialog", { className: "closer", ariaLabel: "One item" });
 	const closerBody = make("div", { className: "closer-body" });
 	let shown = null;
+	let closing = false;
 
 	const reasons = ({ changed, why }) =>
 		changed &&
@@ -806,6 +807,7 @@ function start(page) {
 	}
 
 	function show(item, version = item.versions[0], isSideBySide = false) {
+		closing = false;
 		shown = { item, version, isSideBySide };
 		document.title = `${item.title} · TWO Feedback`;
 		drawCloser();
@@ -839,13 +841,20 @@ function start(page) {
 		document.title = `${typeTitle} · TWO Feedback`;
 		// Back closes the item too, so an item opened here takes its step in the history along.
 		if (history.state?.isOpen) history.back();
+		else if (history.state?.viewer) closing = true;
 		else history.replaceState(null, "", `/${type}${filterQuery()}`);
 	});
 
 	addEventListener("popstate", () => {
+		if (closing) {
+			closing = false;
+			if (!closer.open) history.replaceState(null, "", `/${type}${filterQuery()}`);
+			return;
+		}
 		const item = byId.get(location.pathname.split("/")[2]);
-		if (item) show(item);
-		else if (closer.open) {
+		if (item) {
+			if (shown?.item !== item) show(item);
+		} else if (closer.open) {
 			history.replaceState(null, "", location.href);
 			closer.close();
 		}

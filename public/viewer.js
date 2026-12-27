@@ -23,8 +23,22 @@ export const quiet = (textContent, onclick, props = {}) =>
 	make("button", { type: "button", className: "quiet", textContent, onclick, ...props });
 
 const PASS_KEYS = new Set(["Tab", "Escape", "Shift", "Control", "Meta", "Alt", "AltGraph"]);
+const viewerRun = Math.random().toString(36).slice(2);
+let viewerStep = 0;
+let openViewer = null;
 
-/** A window over everything else. Escape and the phone's own back button close it too. */
+globalThis.addEventListener?.("popstate", (event) => {
+	if (openViewer) {
+		if (history.state?.viewer !== openViewer.step) openViewer.close();
+		return;
+	}
+	if (history.state?.viewer) {
+		event.stopImmediatePropagation();
+		history.back();
+	}
+});
+
+/** A window over everything else. Escape and the browser's back button close it too. */
 function openWindow(label, tools, stage) {
 	const dialog = make(
 		"dialog",
@@ -37,6 +51,10 @@ function openWindow(label, tools, stage) {
 		),
 		stage,
 	);
+	const step = `${viewerRun}:${++viewerStep}`;
+	const base = history.state && typeof history.state === "object" ? history.state : null;
+	history.pushState({ ...base, viewer: step }, "", location.href);
+	openViewer = { step, close: () => dialog.close() };
 	const keys = new AbortController();
 	const keepKeys = (event) => {
 		if (
@@ -57,7 +75,9 @@ function openWindow(label, tools, stage) {
 	globalThis.addEventListener?.("keydown", keepKeys, { capture: true, signal: keys.signal });
 	dialog.addEventListener("close", () => {
 		keys.abort();
+		if (openViewer?.step === step) openViewer = null;
 		dialog.remove();
+		if (history.state?.viewer === step) history.back();
 	});
 	document.body.append(dialog);
 	dialog.showModal();
