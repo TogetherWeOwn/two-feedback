@@ -267,14 +267,19 @@ class FakeElement extends FakeNode {
 
 type HistoryEntry = { state: unknown; url: string; sameDoc: boolean };
 
-function createBrowser(initialUrls: string[]) {
+function createBrowser(
+	initialUrls: string[],
+	existing?: { entries: HistoryEntry[]; index: number },
+) {
 	const doc = new FakeDocument();
-	const entries: HistoryEntry[] = initialUrls.map((path, at) => ({
-		state: null,
-		url: new URL(path, "https://feedback.two.gg").href,
-		sameDoc: at === initialUrls.length - 1,
-	}));
-	let index = entries.length - 1;
+	const entries: HistoryEntry[] =
+		existing?.entries ??
+		initialUrls.map((path, at) => ({
+			state: null,
+			url: new URL(path, "https://feedback.two.gg").href,
+			sameDoc: at === initialUrls.length - 1,
+		}));
+	let index = existing?.index ?? entries.length - 1;
 	const location = new URL(entries[index]?.url ?? "https://feedback.two.gg/");
 	const pending: (() => void)[] = [];
 
@@ -428,6 +433,14 @@ async function openSite(initialUrls: string[] = ["/merch"]) {
 
 	return {
 		...browser,
+		async reload() {
+			vi.resetModules();
+			const fresh = createBrowser([], { entries: browser.entries, index: browser.index() });
+			// @ts-expect-error The site's browser scripts are plain JavaScript.
+			await import("../public/items.js");
+			await fresh.settle();
+			return fresh;
+		},
 		openItem(title: string) {
 			const link = browser.doc.body.find(
 				(el) => el.tag === "a" && el.find((child) => child.textContent === title) !== undefined,
@@ -456,19 +469,30 @@ async function openSite(initialUrls: string[] = ["/merch"]) {
 }
 
 async function openDashboardItem() {
-	const browser = createBrowser(["/works", "/works/merch/alpha"]);
-	const box = browser.doc.createElement("div");
-	box.dataset.media = JSON.stringify([
+	const mediaJson = JSON.stringify([
 		{ kind: "picture", src: "/media/1.webp", full: "/media/1.webp", alt: "Alpha front" },
 		{ kind: "page", src: "/media/demo.html", poster: "/media/1.webp", alt: "Alpha demo" },
 		{ kind: "model", src: "/media/model.glb", poster: "/media/1.webp", alt: "Alpha 3D" },
 	]);
-	browser.doc.body.append(box);
-	// @ts-expect-error The site's browser scripts are plain JavaScript.
-	await import("../public/item.js");
+	const browser = createBrowser(["/works", "/works/merch/alpha"]);
+	async function mount(page: ReturnType<typeof createBrowser>) {
+		const box = page.doc.createElement("div");
+		box.dataset.media = mediaJson;
+		page.doc.body.append(box);
+		// @ts-expect-error The site's browser scripts are plain JavaScript.
+		await import("../public/item.js");
+	}
+	await mount(browser);
 
 	return {
 		...browser,
+		async reload() {
+			vi.resetModules();
+			const fresh = createBrowser([], { entries: browser.entries, index: browser.index() });
+			await mount(fresh);
+			await fresh.settle();
+			return fresh;
+		},
 		openPicture() {
 			const link = browser.doc.body.find((el) => el.tag === "a" && el.className === "opens");
 			assert.isDefined(link);
@@ -722,4 +746,45 @@ it("keeps a shared item link behaving as on main after opening and closing the v
 		closerOpen: false,
 		path: "/merch",
 	});
+});
+
+for (const { source, urls, destination } of [
+	{ source: "grid", urls: ["/merch"], destination: "/merch" },
+	{ source: "shared link", urls: ["/", "/merch/alpha"], destination: "/" },
+]) {
+	for (const close of [false, true]) {
+		it(`after reloading a picture from a ${source}, ${close ? "Close then Back" : "Back"} leaves the item`, async () => {
+			const page = await openSite(urls);
+			if (source === "grid") page.openItem("Alpha");
+			page.openPicture();
+			expect(page.viewer()?.open).toBe(true);
+			const fresh = await page.reload();
+			expect(fresh.viewerCount()).toBe(0);
+			expect(fresh.closer()?.open).toBe(true);
+			expect(fresh.location.pathname).toBe("/merch/alpha");
+			if (close) {
+				fresh.closerButton("Close")?.click();
+				await fresh.settle();
+				expect(fresh.closer()?.open).toBe(false);
+				expect(fresh.location.pathname).toBe("/merch");
+			}
+			await fresh.back();
+			expect(fresh.location.pathname).toBe(destination);
+			if (destination === "/merch") expect(fresh.closer()?.open).toBe(false);
+		});
+	}
+}
+
+it("leaves the dashboard item on the first Back after reloading a picture", async () => {
+	const dash = await openDashboardItem();
+	dash.openPicture();
+	expect(dash.viewer()?.open).toBe(true);
+	const fresh = await dash.reload();
+	expect(fresh.viewerCount()).toBe(0);
+	expect(fresh.location.pathname).toBe("/works/merch/alpha");
+	await fresh.forward();
+	expect(fresh.viewerCount()).toBe(0);
+	expect(fresh.location.pathname).toBe("/works/merch/alpha");
+	await fresh.back();
+	expect(fresh.location.pathname).toBe("/works");
 });
