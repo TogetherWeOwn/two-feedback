@@ -1,5 +1,19 @@
 # Release TWO Feedback
 
+## Before enabling tag releases
+
+A tag supplies its own workflow and gate. The environment's tag pattern alone cannot prove
+who approved that code. Keep tags out of production until an administrator verifies the
+effective tag rules (including bypasses) and production approval controls. Limit creation
+of `production-*` tags to trusted release automation or operators, prevent moving or reusing
+them, and check existing matching tags. Require independent verification of the exact reviewed
+main SHA and workflow before granting production access. For example, a required environment
+reviewer with self-approval disabled can check the pending run against the approved SHA and
+successful main push Check. Reject a mismatch. Keep deployment credentials only in production
+and drain jobs that already received access before changing the environment policy.
+
+## Publish
+
 Keep main still through verification. Confirm the production environment allows only tags matching
 `production-*`, no branch. Check that no earlier job is still publishing. Record the current 100%
 Worker version with `pnpm wrangler deployments list`. Review pending D1 migrations, record a

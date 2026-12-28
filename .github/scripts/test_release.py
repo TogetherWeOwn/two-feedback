@@ -51,6 +51,31 @@ class Release(unittest.TestCase):
         self.assertTrue(steps[5]["run"].endswith("d1 migrations apply two-feedback --remote"))
         self.assertEqual(steps[6]["run"], "pnpm wrangler deploy")
         self.assertIn("secret put PRINTIFY_CATALOG_TOKEN", steps[7]["run"])
+        cloudflare = {
+            "CLOUDFLARE_ACCOUNT_ID": "${{ vars.CLOUDFLARE_ACCOUNT_ID }}",
+            "CLOUDFLARE_API_TOKEN": "${{ secrets.CLOUDFLARE_API_TOKEN }}",
+        }
+        self.assertEqual(steps[5]["env"], cloudflare)
+        self.assertEqual(steps[6]["env"], cloudflare)
+        self.assertEqual(steps[7]["env"], cloudflare | {
+            "PRINTIFY_CATALOG_TOKEN": "${{ secrets.PRINTIFY_CATALOG_TOKEN }}",
+        })
+        smoke = steps[8]
+        self.assertNotIn("if", smoke)
+        self.assertNotIn("continue-on-error", smoke)
+        self.assertIn("curl --fail", smoke["run"])
+        self.assertIn("https://feedback.two.gg/", smoke["run"])
+        self.assertIn("https://feedback-admin.two.gg/", smoke["run"])
+        login = "https://green-cake-2f02.cloudflareaccess.com/cdn-cgi/access/login/feedback-admin.two.gg"
+        for response, ok in [("302 " + login + "?state=test", True), ("302 " + login, True),
+                             ("301 " + login, False), ("302 https://other.example/", False),
+                             ("302 " + login + ".invalid", False), ("200 ", False)]:
+            with self.subTest(response=response):
+                script = 'curl() { printf "%s" "$RESPONSE"; }\n' + smoke["run"]
+                result = subprocess.run(["bash", "-ec", script], env={"RESPONSE": response},
+                                        capture_output=True)
+                self.assertEqual(result.returncode == 0, ok)
+
     def test_gate(self):
         sha = "a" * 40
         green = dict(head_sha=sha, status="completed", conclusion="success")
