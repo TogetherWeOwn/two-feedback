@@ -624,12 +624,23 @@ function start(page) {
 	/** Every version next to the others, each with its own answer. */
 	function sideBySide(item) {
 		const parts = item.versions.map((version) => answerButtons(version, version.name));
-		// One picture for each version, so people can flip between them at full size.
-		const covers = item.versions.map(({ name, media: [first], cover }) => ({
-			alt: `${name}. ${first.alt}`,
-			src: cover,
-			full: first.full,
-		}));
+		const covers = [];
+		function showCover({ name, media: [first], cover }) {
+			const image = picture(cover, first.alt);
+			if (!cover) return image;
+			const at = covers.length;
+			covers.push({ alt: `${name}. ${first.alt}`, src: cover, full: first.full });
+			return make(
+				"a",
+				{
+					className: "opens",
+					href: first.full ?? cover,
+					target: "_blank",
+					onclick: onPlainClick(() => openPictures(covers, at)),
+				},
+				image,
+			);
+		}
 		return {
 			element: make(
 				"div",
@@ -639,16 +650,7 @@ function start(page) {
 						"article",
 						{ className: "stack" },
 						make("h3", { textContent: version.name }),
-						make(
-							"a",
-							{
-								className: "opens",
-								href: covers[at].full ?? covers[at].src,
-								target: "_blank",
-								onclick: onPlainClick(() => openPictures(covers, at)),
-							},
-							picture(version.cover, version.media[0].alt),
-						),
+						showCover(version),
 						parts[at].element,
 						reasons(version),
 					),
@@ -1123,7 +1125,10 @@ function start(page) {
 		});
 		checkLoad.then(
 			() => window.turnstile.render(box, { sitekey: page.turnstile, theme: "dark" }),
-			console.error,
+			(error) => {
+				checkLoad = null;
+				console.error(error);
+			},
 		);
 	}
 

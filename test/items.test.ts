@@ -88,6 +88,20 @@ describe("a type's page", () => {
 });
 
 describe("publishing", () => {
+	it("lets a guest open a picture named webp without a dot", async () => {
+		const world = openWorld();
+		const work = item("Fish");
+		const [version] = work.versions;
+		if (version) version.media = [{ src: "webp", alt: "A fish" }];
+		await world.publish("fish", work);
+		await world.show("public", ["fish"]);
+		const device = world.openDevice();
+		const address = (await device.items()).items[0]?.versions[0]?.media[0]?.src ?? "";
+		const picture = await device.go(address);
+		expect(picture.status).toBe(200);
+		expect(await picture.text()).toBe("fish webp");
+	});
+
 	it("starts private and stays the way Rick set it", async () => {
 		const world = openWorld();
 		await world.publish("fish", item("Fish"));
