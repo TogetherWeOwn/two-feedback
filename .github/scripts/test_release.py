@@ -39,15 +39,18 @@ class Release(unittest.TestCase):
             self.assertEqual(job["if"], "github.repository == 'TogetherWeOwn/two-feedback' && "
                              "startsWith(github.ref, 'refs/tags/production-')")
             self.assertNotIn("uses", job)
-            steps = job["steps"]
-            for i in (1, 4):
-                self.assertEqual(steps[i]["run"], "bash .github/scripts/release-gate.sh")
-                self.assertNotIn("if", steps[i])
-                self.assertNotIn("continue-on-error", steps[i])
-            self.assertTrue(steps[5]["run"].endswith("d1 migrations apply two-feedback --remote"))
-            self.assertEqual(steps[6]["run"], "pnpm wrangler deploy")
-            self.assertIn("secret put PRINTIFY_CATALOG_TOKEN", steps[7]["run"])
 
+    def test_release_steps(self):
+        path = Path(".github/workflows/deploy-production.yml")
+        job = yaml.load(path.read_text(), Loader=Workflow)["jobs"]["deploy"]
+        steps = job["steps"]
+        for i in (1, 4):
+            self.assertEqual(steps[i]["run"], "bash .github/scripts/release-gate.sh")
+            self.assertNotIn("if", steps[i])
+            self.assertNotIn("continue-on-error", steps[i])
+        self.assertTrue(steps[5]["run"].endswith("d1 migrations apply two-feedback --remote"))
+        self.assertEqual(steps[6]["run"], "pnpm wrangler deploy")
+        self.assertIn("secret put PRINTIFY_CATALOG_TOKEN", steps[7]["run"])
     def test_gate(self):
         sha = "a" * 40
         green = dict(head_sha=sha, status="completed", conclusion="success")

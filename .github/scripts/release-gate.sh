@@ -9,8 +9,9 @@ run=$(gh api "$api/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha
       .path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion == "success") |
     .id | numbers')
 gh api "$api/actions/runs/$run/jobs?filter=latest" |
-  jq -e --arg sha "$GITHUB_SHA" '.total_count == 1 and (.jobs | length) == 1 and
-    (.jobs[0] | .head_sha == $sha and .name == "Check" and .status == "completed" and .conclusion == "success")'
+  jq -e --arg sha "$GITHUB_SHA" '.total_count == (.jobs | length) and
+    ([.jobs[] | select(.name == "Check")] | length) == 1 and
+    (.jobs[] | select(.name == "Check") | .head_sha == $sha and .name == "Check" and .status == "completed" and .conclusion == "success")'
 # Read main last so time spent checking CI cannot hide a moved branch.
 [[ $(gh api "$api/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]] || {
   echo "::error::Tag the current head of main after Check succeeds."
