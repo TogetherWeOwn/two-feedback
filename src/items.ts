@@ -180,7 +180,7 @@ export function versionName(item: Item, version: Version) {
 		: name;
 }
 
-const ending = (path: string) => path.slice(path.lastIndexOf("."));
+const ending = (path: string) => `.${path.slice(path.lastIndexOf(".") + 1)}`;
 
 /** Where a version's files are. The end of the address changes with the file, so nobody sees an old one. */
 export function mediaOf(version: Pick<Version, "id" | "media">) {
