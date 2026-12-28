@@ -1,10 +1,20 @@
 // Three ways to look at a surface: finished, only its shape, and the lines it is made of.
-import { DoubleSide, MeshBasicMaterial, MeshStandardMaterial } from "three";
+import { DoubleSide, LineBasicMaterial, MeshBasicMaterial, MeshStandardMaterial } from "three";
 import { LAYERS } from "./probe.js";
 
 const COLOR = { shape: "#b9aea4", lines: "#2a2523", edges: "#ffb765" };
 
 const isGlass = ({ transparent, transmission }) => transparent || transmission > 0;
+
+function oneColor(material) {
+	material.onBeforeCompile = (shader) => {
+		shader.fragmentShader = shader.fragmentShader.replace(
+			"#include <color_fragment>",
+			"#include <color_fragment>\ndiffuseColor.rgb = diffuse;",
+		);
+	};
+	return material;
+}
 
 /**
  * The same surface in one color, without its pictures. Leaves and glass keep their outline and stay
@@ -29,17 +39,22 @@ function plain(material, pass) {
 					polygonOffsetFactor: 1,
 					polygonOffsetUnits: 1,
 				});
-	clay.onBeforeCompile = (shader) => {
-		shader.fragmentShader = shader.fragmentShader.replace(
-			"#include <color_fragment>",
-			"#include <color_fragment>\ndiffuseColor.rgb = diffuse;",
-		);
-	};
-	return clay;
+	return oneColor(clay);
+}
+
+function plainLine(material) {
+	const { side, alphaTest, transparent, opacity, depthWrite, vertexColors } = material;
+	return oneColor(
+		new LineBasicMaterial({
+			...{ side, alphaTest, transparent, opacity, depthWrite, vertexColors },
+			color: COLOR.edges,
+		}),
+	);
 }
 
 export function makeSurface(renderer, scene, camera, meshes) {
 	const clays = { shape: new Map(), lines: new Map(), edges: new Map() };
+	const edgeLines = new Map();
 	const hidden = new Set();
 	let look = [];
 	let kind = "finished";
@@ -51,6 +66,22 @@ export function makeSurface(renderer, scene, camera, meshes) {
 			if (clay && !clay.has(own)) clay.set(own, plain(own, pass));
 			mesh.material = clay?.get(own) ?? own;
 		}
+	}
+
+	function edgeLine(material) {
+		if (!edgeLines.has(material)) edgeLines.set(material, plainLine(material));
+		return edgeLines.get(material);
+	}
+
+	function paintLines() {
+		const swapped = [];
+		scene.traverseVisible((object) => {
+			if (!object.isLine || !object.layers.isEnabled(LAYERS.model) || !object.material) return;
+			const own = object.material;
+			swapped.push([object, own]);
+			object.material = Array.isArray(own) ? own.map(edgeLine) : edgeLine(own);
+		});
+		return swapped;
 	}
 
 	function dress() {
@@ -92,10 +123,15 @@ export function makeSurface(renderer, scene, camera, meshes) {
 			if (kind !== "lines") return;
 			camera.layers.set(LAYERS.model);
 			paint("edges");
+			const swapped = paintLines();
 			renderer.autoClear = false;
-			renderer.render(scene, camera);
-			renderer.autoClear = true;
-			paint(kind);
+			try {
+				renderer.render(scene, camera);
+			} finally {
+				renderer.autoClear = true;
+				for (const [object, own] of swapped) object.material = own;
+				paint(kind);
+			}
 		},
 	};
 }
