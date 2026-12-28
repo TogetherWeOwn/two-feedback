@@ -20,7 +20,7 @@ A new item is private until Rick opens it. Publish the same folder again to chan
 
 ## Change the site
 
-Run `pnpm install` and `pnpm check`. A merge to `main` updates the database and deploys.
+Run `pnpm install` and `pnpm check`. Merging runs CI. Follow the [release guide](docs/release.md) to publish from a tag.
 
 The 3D viewer is in `model/`. `wrangler dev` and `wrangler deploy` bundle it with three.js into `public/model.js`, which isn't in the repository.
 
