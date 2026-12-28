@@ -128,8 +128,8 @@ export function makeOrbit(camera, stage, probe, onMove) {
 	/** Moves the camera sideways, so the spot someone holds stays under their finger. */
 	function move(across, down, spot = goal.at) {
 		const { front, right, above } = axesOf(goal);
-		const deep = Math.max(placeOf(goal).sub(spot).dot(front), closest());
-		const step = (2 * deep * TALL) / stage.clientHeight;
+		const deep = placeOf(goal).sub(spot).dot(front);
+		const step = (2 * (deep > 0 ? deep : closest()) * TALL) / stage.clientHeight;
 		goal.at.addScaledVector(right, -across * step).addScaledVector(above, down * step);
 		stayNear();
 		isWhole = false;

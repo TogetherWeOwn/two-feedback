@@ -19,9 +19,24 @@ export function hideDetails(text: string, name: string | null) {
 		text.normalize("NFC"),
 	);
 	if (names.length === 0) return hidden;
-	const anyName = names.map((part) => RegExp.escape(part)).join("|");
-	return hidden.replace(
-		new RegExp(`(?<![\\p{L}\\p{N}[])(?:${anyName})(?![\\p{L}\\p{N}\\]])`, "giu"),
-		"[name]",
-	);
+
+	// A name can overlap another name or itself across a combining mark.
+	const matches: { start: number; end: number }[] = [];
+	for (const part of names) {
+		const pattern = new RegExp(
+			`(?<![\\p{L}\\p{N}[])(?=${RegExp.escape(part)}(?![\\p{L}\\p{N}\\]]))`,
+			"giu",
+		);
+		for (const { index } of hidden.matchAll(pattern)) {
+			matches.push({ start: index, end: index + part.length });
+		}
+	}
+
+	let result = "";
+	let cursor = 0;
+	for (const { start, end } of matches.sort((a, b) => a.start - b.start)) {
+		if (start >= cursor) result += `${hidden.slice(cursor, start)}[name]`;
+		cursor = Math.max(cursor, end);
+	}
+	return result + hidden.slice(cursor);
 }
