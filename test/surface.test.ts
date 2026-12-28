@@ -201,6 +201,7 @@ it("Lines paints visible standalone lines orange, keeps mesh masks, and restores
 	});
 	expect(lines).toHaveLength(1);
 	const [line] = lines;
+	if (!line) throw new Error("Missing standalone line");
 	const ownMesh = mesh.material;
 	const ownLine = line.material;
 	expect(ownLine.color.getHexString()).toBe("000000");
@@ -256,13 +257,15 @@ it("Lines paints visible standalone lines orange, keeps mesh masks, and restores
 	surface.choose("lines");
 	surface.draw();
 	expect(passes).toHaveLength(2);
-	expect(passes[0]).toMatchObject({
+	const [fillPass, edgePass] = passes;
+	if (!fillPass || !edgePass) throw new Error("Expected fill and edge passes");
+	expect(fillPass).toMatchObject({
 		meshColor: "2a2523",
 		meshWireframe: false,
 		meshVertexColors: true,
 		meshAlphaTest: 0.5,
 	});
-	expect(passes[1]).toMatchObject({
+	expect(edgePass).toMatchObject({
 		meshColor: "ffb765",
 		meshWireframe: true,
 		meshVertexColors: true,
@@ -270,7 +273,7 @@ it("Lines paints visible standalone lines orange, keeps mesh masks, and restores
 		lineColor: "ffb765",
 		lineIsBasic: true,
 	});
-	const firstOrange = passes[1].lineMat;
+	const firstOrange = edgePass.lineMat;
 	const fragment = compileFragment(renderer, scene, line, firstOrange);
 	const colorInclude = fragment.indexOf("#include <color_fragment>");
 	const override = fragment.indexOf("diffuseColor.rgb = diffuse;");
@@ -280,7 +283,7 @@ it("Lines paints visible standalone lines orange, keeps mesh masks, and restores
 
 	passes.length = 0;
 	surface.draw();
-	expect(passes[1].lineMat).toBe(firstOrange);
+	expect(passes[1]?.lineMat).toBe(firstOrange);
 
 	surface.choose("finished");
 	surface.draw();
@@ -334,25 +337,25 @@ it("Lines skips hidden and stage lines, keeps line masks, and restores on render
 	);
 	let renderCount = 0;
 	let shouldThrow = false;
-	let snapshot: {
+	const snapshots: {
 		visible: LineBasicMaterial;
 		loop: LineBasicMaterial;
 		masked: LineBasicMaterial;
 		hidden: LineBasicMaterial;
 		grouped: LineBasicMaterial;
 		stage: LineBasicMaterial;
-	} | null = null;
+	}[] = [];
 	const renderer = makeRenderer(() => {
 		renderCount++;
 		if (renderCount === 2) {
-			snapshot = {
+			snapshots.push({
 				visible: visibleLine.material,
 				loop: loop.material,
 				masked: maskedLine.material,
 				hidden: hiddenLine.material,
 				grouped: groupedLine.material,
 				stage: stageLine.material,
-			};
+			});
 			if (shouldThrow) throw new Error("draw failed");
 		}
 	});
@@ -361,25 +364,26 @@ it("Lines skips hidden and stage lines, keeps line masks, and restores on render
 	surface.choose("lines");
 	surface.draw();
 
-	expect(snapshot).not.toBeNull();
-	expect(snapshot?.visible.color.getHexString()).toBe("ffb765");
-	expect(snapshot?.loop.color.getHexString()).toBe("ffb765");
-	expect(snapshot?.masked).toMatchObject({
+	const [snapshot] = snapshots;
+	if (!snapshot) throw new Error("Missing edge snapshot");
+	expect(snapshot.visible.color.getHexString()).toBe("ffb765");
+	expect(snapshot.loop.color.getHexString()).toBe("ffb765");
+	expect(snapshot.masked).toMatchObject({
 		vertexColors: true,
 		alphaTest: 0.5,
 		transparent: true,
 		opacity: 0.25,
 		depthWrite: false,
 	});
-	expect(snapshot?.masked.color.getHexString()).toBe("ffb765");
-	const fragment = compileFragment(renderer, scene, maskedLine, snapshot?.masked ?? ownMasked);
+	expect(snapshot.masked.color.getHexString()).toBe("ffb765");
+	const fragment = compileFragment(renderer, scene, maskedLine, snapshot.masked);
 	const override = fragment.indexOf("diffuseColor.rgb = diffuse;");
 	const cutoff = fragment.search(/if\s*\(\s*diffuseColor\.a\s*<\s*alphaTest\s*\)\s*discard/);
 	expect(override).toBeGreaterThan(-1);
 	expect(cutoff).toBeGreaterThan(override);
-	expect(snapshot?.hidden).toBe(ownHidden);
-	expect(snapshot?.grouped).toBe(ownGrouped);
-	expect(snapshot?.stage).toBe(ownStage);
+	expect(snapshot.hidden).toBe(ownHidden);
+	expect(snapshot.grouped).toBe(ownGrouped);
+	expect(snapshot.stage).toBe(ownStage);
 	expect(visibleLine.material).toBe(ownVisibleLine);
 	expect(loop.material).toBe(ownLoop);
 	expect(maskedLine.material).toBe(ownMasked);
