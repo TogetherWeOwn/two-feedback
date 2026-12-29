@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Item, mayOpen, versionsOf } from "./items.ts";
+import { ITEM_KIND, type Item, mayOpen, versionsOf } from "./items.ts";
 import type { Person, Viewer } from "./people.ts";
 
 /** Why someone answered the way they did, in the words they tap. */
@@ -218,7 +218,7 @@ export async function answersOf(db: D1Database, viewer: Viewer, type: string) {
 	const { results } = await db
 		.prepare(
 			`WITH open AS (
-				SELECT v.id, i.slug || '/' || v.key AS ref, v.is_product_photo, COALESCE(v.product_kind,i.kind) AS product_kind
+				SELECT v.id, i.slug || '/' || v.key AS ref, v.is_product_photo, COALESCE(v.product_kind, ${ITEM_KIND}) AS product_kind
 				FROM versions v JOIN items i ON i.id = v.item_id
 				WHERE i.type = ?3 AND v.is_held <= ?5
 				AND i.visibility IN (SELECT value FROM json_each(?4))
@@ -246,7 +246,7 @@ export async function countAnswered(db: D1Database, viewer: Viewer, allowed: str
  SELECT v.id, v.item_id FROM versions v JOIN items i ON i.id = v.item_id
  WHERE v.is_held <= ?4 AND NOT EXISTS (SELECT 1 FROM versions newer
  WHERE newer.item_id = v.item_id AND newer.is_held <= ?4 AND newer.number > v.number
- AND (i.type <> 'merch' OR COALESCE(newer.product_kind, i.kind) = COALESCE(v.product_kind, i.kind)))
+ AND (i.type <> 'merch' OR COALESCE(newer.product_kind, ${ITEM_KIND}) = COALESCE(v.product_kind, ${ITEM_KIND})))
  ) SELECT i.type, COUNT(*) AS items, SUM(CASE WHEN NOT EXISTS (
  SELECT 1 FROM current v WHERE v.item_id = i.id AND NOT EXISTS (
  SELECT 1 FROM feedback f WHERE f.version_id = v.id AND f.opponent_id IS NULL AND ${MINE}

@@ -156,7 +156,14 @@ export function openPictures(pictures, start = 0) {
 			}
 			stage.dataset.note = file === src && full ? "Loading the full size" : "";
 		}
-		if (stage.classList.contains("waiting")) stage.dataset.note = "This picture didn't load";
+		if (stage.classList.contains("waiting")) {
+			image = make("img");
+			stage.replaceChildren(image);
+			isFitted = true;
+			stage.classList.remove("zoomed");
+			size.textContent = "";
+			stage.dataset.note = "This picture didn't load";
+		}
 	}
 
 	function go(by) {
@@ -318,8 +325,6 @@ function loadViewer() {
 function openModel(model) {
 	const stage = make("div", { className: "model" });
 	const dialog = openWindow(model.alt, [make("p", { textContent: model.alt })], stage);
-	const closing = new AbortController();
-	dialog.addEventListener("close", () => closing.abort());
 
 	const wait = (...children) =>
 		stage.replaceChildren(
@@ -331,22 +336,27 @@ function openModel(model) {
 			),
 		);
 
-	function fail(error) {
-		if (closing.signal.aborted) return;
-		if (error) console.error(error);
-		const again = quiet("Try again", start);
-		const why = error?.advice ?? "The 3D model didn't load. Check your connection.";
-		wait(make("p", { role: "alert", textContent: why }), again);
-		again.focus();
-	}
-
 	async function start() {
+		const attempt = new AbortController();
+		const { signal } = attempt;
+		dialog.addEventListener("close", () => attempt.abort(), { signal });
+
+		function fail(error) {
+			if (signal.aborted) return;
+			attempt.abort();
+			if (error) console.error(error);
+			const again = quiet("Try again", start);
+			const why = error?.advice ?? "The 3D model didn't load. Check your connection.";
+			wait(make("p", { role: "alert", textContent: why }), again);
+			again.focus();
+		}
+
 		const bar = make("progress", { ariaLabel: "How much is here" });
 		wait(make("p", { role: "status", textContent: "Loading the 3D model" }), bar);
 		try {
 			const { inspect } = await loadViewer();
 			await inspect(stage, model, {
-				signal: closing.signal,
+				signal,
 				onProgress: (part) => {
 					bar.value = part;
 				},
