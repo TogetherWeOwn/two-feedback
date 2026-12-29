@@ -392,6 +392,7 @@ function createBrowser(
 		visit(path: string) {
 			const url = new URL(path, location).href;
 			entries.splice(index + 1, entries.length, { state: null, url, sameDoc: false });
+			if (entries.length > 50) entries.shift();
 			index = entries.length - 1;
 			location.href = url;
 		},
@@ -836,6 +837,28 @@ for (const { source, open } of [
 			expect(now.index()).toBe(item.index - 1);
 		});
 	}
+}
+
+for (const reload of [false, true]) {
+	it(`Forward reaches another site in a full tab after ${reload ? "reload" : "Back"}`, async () => {
+		const page = await openSite(Array<string>(48).fill("/merch"));
+		page.openItem("Alpha");
+		page.openPicture();
+		expect(page.history.length).toBe(50);
+		page.visit("https://other.example/away");
+		await page.back();
+		expect(page.viewer()?.open).toBe(true);
+
+		const item = reload ? await page.reload() : page;
+		if (!reload) await item.back();
+		expect(item.viewerCount()).toBe(0);
+		await item.forward();
+		expect(item.location.href).toBe("https://other.example/away");
+		await item.back();
+		expect(item.location.pathname).toBe("/merch/alpha");
+		await item.back();
+		expect(item.location.pathname).toBe("/merch");
+	});
 }
 
 it("reaches the later page when Forward arrives before the viewer's close event", async () => {
