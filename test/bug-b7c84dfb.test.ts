@@ -76,6 +76,20 @@ class Element extends EventTarget {
 	}
 }
 
+class TestHistory {
+	state: unknown = null;
+	length = 1;
+
+	pushState(state: unknown) {
+		this.state = state;
+		this.length++;
+	}
+
+	replaceState(state: unknown) {
+		this.state = state;
+	}
+}
+
 // Let the viewer finish decoding before reading the message or the displayed image.
 async function displayedPicture(viewer: Element) {
 	await vi.advanceTimersByTimeAsync(0);
@@ -106,17 +120,7 @@ async function pictureAfterNext(poster?: string) {
 	});
 	vi.stubGlobal("fetch", device.go);
 	vi.stubGlobal("location", new URL(path, "https://feedback.two.gg"));
-	vi.stubGlobal("history", {
-		state: null as unknown,
-		length: 1,
-		pushState(state: unknown) {
-			this.state = state;
-			this.length++;
-		},
-		replaceState(state: unknown) {
-			this.state = state;
-		},
-	});
+	vi.stubGlobal("history", new TestHistory());
 	vi.stubGlobal("localStorage", { getItem: () => null });
 	vi.stubGlobal("addEventListener", () => {});
 	vi.stubGlobal("matchMedia", () => new EventTarget());
