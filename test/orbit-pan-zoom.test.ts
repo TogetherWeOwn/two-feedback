@@ -221,6 +221,7 @@ it("keeps Shift+ArrowRight at full speed after near-then-far zoom on a 1.8 m sta
 	const closest = closestOf(statue);
 
 	const controlViewer = openViewer([statueFront, statueTorso]);
+	controlViewer.doubleClick(256, 256);
 	controlViewer.wheelZoom(256, 256, [-600]);
 	expect(controlViewer.camera.position.z).toBeCloseTo(0.05 + closest, 4);
 	const controlPoint = new Vector3(controlViewer.camera.position.x, 0.9, 0.05);
