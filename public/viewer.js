@@ -45,7 +45,12 @@ globalThis.addEventListener?.("pageshow", (event) => {
 
 globalThis.addEventListener?.("popstate", (event) => {
 	if (openViewer) {
-		if (history.state?.viewer !== openViewer.step) openViewer.close();
+		if (history.state?.viewer !== openViewer.step) {
+			// Forward can arrive before the browser delivers the close event.
+			const { dialog } = openViewer;
+			openViewer = null;
+			dialog.close();
+		}
 		return;
 	}
 	if (!isLeftOver()) {
@@ -77,7 +82,7 @@ function openWindow(label, tools, stage) {
 	history.pushState({ ...base, viewer: step }, "", location.href);
 	// The entry is the last one now. A longer history later means that a page follows it.
 	history.replaceState({ ...history.state, length: history.length }, "", location.href);
-	openViewer = { step, close: () => dialog.close() };
+	openViewer = { step, dialog };
 	const keys = new AbortController();
 	const keepKeys = (event) => {
 		if (
@@ -98,8 +103,9 @@ function openWindow(label, tools, stage) {
 	globalThis.addEventListener?.("keydown", keepKeys, { capture: true, signal: keys.signal });
 	dialog.addEventListener("close", () => {
 		keys.abort();
-		if (openViewer?.step === step) openViewer = null;
 		dialog.remove();
+		if (openViewer?.step !== step) return;
+		openViewer = null;
 		if (history.state?.viewer === step) returnToItem();
 	});
 	document.body.append(dialog);
