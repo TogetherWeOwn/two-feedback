@@ -37,10 +37,20 @@ function returnToItem() {
 	history.back();
 }
 
-// A reload, or Back from a later page, can land on such an entry.
-if (globalThis.history && isLeftOver()) returnToItem();
+function restoreViewerEntry(fromHistory) {
+	if (!history.state?.viewer) return;
+	// A full tab drops an old entry when it adds a page. Remember the return across reloads.
+	if (fromHistory && !history.state.viewerHasNext) {
+		history.replaceState({ ...history.state, viewerHasNext: true }, "", location.href);
+	}
+	if (!openViewer) returnToItem();
+}
+
+if (globalThis.history && isLeftOver()) {
+	restoreViewerEntry(performance.getEntriesByType?.("navigation")[0]?.type === "back_forward");
+}
 globalThis.addEventListener?.("pageshow", (event) => {
-	if (event.persisted && isLeftOver()) returnToItem();
+	if (event.persisted) restoreViewerEntry(true);
 });
 
 globalThis.addEventListener?.("popstate", (event) => {
@@ -59,7 +69,11 @@ globalThis.addEventListener?.("popstate", (event) => {
 	}
 	event.stopImmediatePropagation();
 	// Forward from the item continues to a later page, if there is one.
-	const isForward = !isReturning && history.length > history.state.length;
+	const isForward =
+		!isReturning &&
+		(history.state.viewerHasNext ||
+			globalThis.navigation?.canGoForward ||
+			history.length > history.state.length);
 	isReturning = true;
 	history.go(isForward ? 1 : -1);
 });
