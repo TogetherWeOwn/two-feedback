@@ -834,6 +834,25 @@ describe("what the privacy page promises", () => {
 		expect([await count("people"), await count("feedback")]).toEqual([0, 0]);
 	});
 
+	it.each([
+		["2027-03-01", "2029-02-28", "2029-03-01"],
+		["2026-03-01", "2028-02-29", "2028-03-01"],
+		["2028-02-29", "2030-02-28", "2030-03-01"],
+		["2028-03-01", "2030-02-28", "2030-03-01"],
+	])("keeps details and answers from %s for two calendar years", async (saved, early, due) => {
+		vi.setSystemTime(`${saved}T09:00:00Z`);
+		const { world } = await openForSam();
+		await world.openDevice().submit(answers, { name: "Kim", email: "kim@example.com" });
+
+		vi.setSystemTime(`${early}T09:00:01Z`);
+		await world.tick();
+		expect([await count("people"), await count("feedback")]).toEqual([1, 2]);
+
+		vi.setSystemTime(`${due}T09:00:00Z`);
+		await world.tick();
+		expect([await count("people"), await count("feedback")]).toEqual([0, 0]);
+	});
+
 	it("forgets a shared browser and keeps the feedback", async () => {
 		const world = await openShop();
 		const sam = world.openDevice();
