@@ -838,6 +838,30 @@ for (const { source, open } of [
 	}
 }
 
+it("reaches the later page when Forward arrives before the viewer's close event", async () => {
+	const page = await openSite();
+	page.openItem("Alpha");
+	page.openOpener("Look around in 3D");
+	page.visit("/away");
+	await page.back();
+	const viewer = page.viewer();
+	assert.isDefined(viewer);
+	vi.spyOn(viewer, "close").mockImplementationOnce(() => {
+		viewer.open = false;
+	});
+
+	await page.back();
+	expect(viewer.open).toBe(false);
+	expect(page.location.pathname).toBe("/merch/alpha");
+	await page.forward();
+	viewer.dispatch(new FakeEvent("close"));
+	await page.settle();
+	expect(page.location.pathname).toBe("/away");
+	await page.back();
+	expect(page.location.pathname).toBe("/merch/alpha");
+	expect(page.viewerCount()).toBe(0);
+});
+
 it("returns to the item when an entry of an embedded page follows the closed viewer", async () => {
 	const page = await openSite();
 	page.openItem("Alpha");
