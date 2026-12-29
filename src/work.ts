@@ -142,6 +142,12 @@ export async function sendAnnouncements(env: Env) {
 /** Keeps the promises on the privacy page. */
 export async function forget(db: D1Database) {
 	const now = Date.now();
+	const cutoff = new Date(now);
+	const month = cutoff.getUTCMonth();
+	cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 2);
+	// February 29 rolls into March 1. Keep all March 1 records until tomorrow.
+	if (cutoff.getUTCMonth() !== month) cutoff.setUTCHours(0, 0, 0, -1);
+	const twoYearsAgo = cutoff.getTime();
 	const unconfirmed = `SELECT id FROM people WHERE is_owner = 0 AND email_confirmed_at IS NULL
 		AND is_trusted = 0 AND is_invited = 0 AND seen_at < ?`;
 	const { results } = await db
@@ -168,8 +174,8 @@ export async function forget(db: D1Database) {
 			.prepare(`UPDATE feedback SET person_id = NULL WHERE person_id IN (${unconfirmed})`)
 			.bind(now - 30 * DAY),
 		db.prepare(`DELETE FROM people WHERE id IN (${unconfirmed})`).bind(now - 30 * DAY),
-		db.prepare("DELETE FROM people WHERE is_owner = 0 AND seen_at < ?").bind(now - 730 * DAY),
-		db.prepare("DELETE FROM feedback WHERE updated_at < ?").bind(now - 730 * DAY),
+		db.prepare("DELETE FROM people WHERE is_owner = 0 AND seen_at <= ?").bind(twoYearsAgo),
+		db.prepare("DELETE FROM feedback WHERE updated_at <= ?").bind(twoYearsAgo),
 		db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
 		db.prepare("DELETE FROM links WHERE expires_at < ?").bind(now),
 		db.prepare("DELETE FROM stop_links WHERE mailed_at < ?").bind(now - 60 * DAY),

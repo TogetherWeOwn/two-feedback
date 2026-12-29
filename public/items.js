@@ -10,6 +10,7 @@ const api = { items: `/api/items/${type}`, feedback: `/api/feedback/${type}` };
 const STORE = `feedback/${type}`;
 const VIEW = `view/${type}`;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+const cutoff = Date.now() - WEEK;
 
 /** Storage can be refused in private windows. Answers then live until the page closes. */
 function stored(storage, key) {
@@ -28,10 +29,21 @@ function store(storage, key, value) {
 	}
 }
 
+function storedAnswers(key) {
+	const draft = stored(localStorage, key);
+	if (!draft) return;
+	if (draft.savedAt > cutoff) return draft.answers;
+	try {
+		localStorage.removeItem(key);
+	} catch {
+		// See stored.
+	}
+}
+
 function clearOldAnswers() {
 	try {
 		for (const key of Object.keys(localStorage).filter((name) => name.startsWith("feedback/"))) {
-			if (!(stored(localStorage, key)?.savedAt > Date.now() - WEEK)) localStorage.removeItem(key);
+			storedAnswers(key);
 		}
 	} catch {
 		// See stored.
@@ -51,7 +63,7 @@ function start(page) {
 
 	// ---- Answers -----------------------------------------------------------------------------
 
-	const unsent = readDrafts(stored(localStorage, STORE)?.answers, items, page.hasPairs);
+	const unsent = readDrafts(storedAnswers(STORE), items, page.hasPairs);
 	// A product can be withdrawn before a pick of it was sent. The site would refuse it.
 	for (const [ref, answer] of Object.entries(unsent)) {
 		if (!ref.endsWith("/@interest")) continue;
@@ -329,22 +341,23 @@ function start(page) {
 		for (const value of values.filter(Boolean)) counts.set(value, (counts.get(value) ?? 0) + 1);
 		return [...counts].sort(([a], [b]) => a.localeCompare(b));
 	};
-	const options = [
-		...new Map(
-			items.flatMap((item) => current(item).flatMap((v) => v.options)).map((o) => [o.value, o]),
-		).values(),
-	];
+	const options = items.flatMap(current).flatMap((v) => v.options);
+	const labels = new Set(options.map((option) => option.label));
+	const answerLabel = (version) => {
+		const { value } = answerTo(version.ref);
+		return version.options.find((option) => option.value === value)?.label;
+	};
 	const WHO = { private: "Only me", invited: "People I invite", public: "Anyone with the link" };
 
 	const SHOW = {
 		all: { label: "Everything", keeps: () => true },
 		done: { label: "What I answered", keeps: isAnswered },
 		...Object.fromEntries(
-			options.map(({ value, label }) => [
-				`is-${value}`,
+			[...labels].map((label) => [
+				`answer-${label}`,
 				{
 					label: `My answer: ${label}`,
-					keeps: (item) => current(item).some((v) => answerTo(v.ref).value === value),
+					keeps: (item) => current(item).some((v) => answerLabel(v) === label),
 				},
 			]),
 		),
@@ -371,6 +384,9 @@ function start(page) {
 		const base = asked.size > 0 ? {} : remembered;
 		for (const name of Object.keys(START))
 			view[name] = asked.get(name) ?? base[name] ?? START[name];
+		// Old bookmarks used the value and showed the last label for that value.
+		const old = options.findLast((option) => view.show === `is-${option.value}`);
+		if (old) view.show = `answer-${old.label}`;
 		if (!SHOW[view.show]) view.show = "all";
 		if (!SORT[view.sort]) view.sort = "new";
 	}
@@ -624,12 +640,23 @@ function start(page) {
 	/** Every version next to the others, each with its own answer. */
 	function sideBySide(item) {
 		const parts = item.versions.map((version) => answerButtons(version, version.name));
-		// One picture for each version, so people can flip between them at full size.
-		const covers = item.versions.map(({ name, media: [first], cover }) => ({
-			alt: `${name}. ${first.alt}`,
-			src: cover,
-			full: first.full,
-		}));
+		const covers = [];
+		function showCover({ name, media: [first], cover }) {
+			const image = picture(cover, first.alt);
+			if (!cover) return image;
+			const at = covers.length;
+			covers.push({ alt: `${name}. ${first.alt}`, src: cover, full: first.full });
+			return make(
+				"a",
+				{
+					className: "opens",
+					href: first.full ?? cover,
+					target: "_blank",
+					onclick: onPlainClick(() => openPictures(covers, at)),
+				},
+				image,
+			);
+		}
 		return {
 			element: make(
 				"div",
@@ -639,16 +666,7 @@ function start(page) {
 						"article",
 						{ className: "stack" },
 						make("h3", { textContent: version.name }),
-						make(
-							"a",
-							{
-								className: "opens",
-								href: covers[at].full ?? covers[at].src,
-								target: "_blank",
-								onclick: onPlainClick(() => openPictures(covers, at)),
-							},
-							picture(version.cover, version.media[0].alt),
-						),
+						showCover(version),
 						parts[at].element,
 						reasons(version),
 					),
@@ -1123,7 +1141,10 @@ function start(page) {
 		});
 		checkLoad.then(
 			() => window.turnstile.render(box, { sitekey: page.turnstile, theme: "dark" }),
-			console.error,
+			(error) => {
+				checkLoad = null;
+				console.error(error);
+			},
 		);
 	}
 
