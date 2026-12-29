@@ -106,7 +106,17 @@ async function pictureAfterNext(poster?: string) {
 	});
 	vi.stubGlobal("fetch", device.go);
 	vi.stubGlobal("location", new URL(path, "https://feedback.two.gg"));
-	vi.stubGlobal("history", { replaceState() {} });
+	vi.stubGlobal("history", {
+		state: null as unknown,
+		length: 1,
+		pushState(state: unknown) {
+			this.state = state;
+			this.length++;
+		},
+		replaceState(state: unknown) {
+			this.state = state;
+		},
+	});
 	vi.stubGlobal("localStorage", { getItem: () => null });
 	vi.stubGlobal("addEventListener", () => {});
 	vi.stubGlobal("matchMedia", () => new EventTarget());
