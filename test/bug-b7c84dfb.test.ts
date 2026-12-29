@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { stubViewerHistory } from "./viewer-history.ts";
 import { item, openWorld } from "./world.ts";
 
 afterEach(() => {
@@ -105,8 +106,7 @@ async function pictureAfterNext(poster?: string) {
 		querySelector: () => root,
 	});
 	vi.stubGlobal("fetch", device.go);
-	vi.stubGlobal("location", new URL(path, "https://feedback.two.gg"));
-	vi.stubGlobal("history", { replaceState() {} });
+	stubViewerHistory(path);
 	vi.stubGlobal("localStorage", { getItem: () => null });
 	vi.stubGlobal("addEventListener", () => {});
 	vi.stubGlobal("matchMedia", () => new EventTarget());
