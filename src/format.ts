@@ -65,9 +65,11 @@ const Options = z
 	.max(5)
 	.refine((options) => unique(options.map((o) => o.value)), "Two answers share a value");
 
+const ProductKind = z.string().trim().min(1).max(40);
+
 export const Version = z.strictObject({
 	id: Slug,
-	productKind: z.string().trim().min(1).max(40).optional(),
+	productKind: ProductKind.optional(),
 	made: z.iso.date(),
 	about: z.string().max(600).default(""),
 	details: z.string().max(240).default(""),
@@ -85,7 +87,7 @@ export const Version = z.strictObject({
 export const Item = z
 	.strictObject({
 		title: z.string().min(1).max(80),
-		kind: z.string().min(1).max(40),
+		kind: ProductKind,
 		set: z.string().min(1).max(60).optional(),
 		isOnSale: z.boolean().default(false),
 		ownerNote: z.string().max(1000).default(""),
