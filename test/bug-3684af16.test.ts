@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { stubViewerHistory } from "./viewer-history.ts";
 import { item, openWorld } from "./world.ts";
 
 afterEach(() => {
@@ -108,6 +109,7 @@ async function nextPicture(previewLoads: boolean) {
 	const box = new Element("div");
 	box.dataset.media = JSON.stringify(media);
 	body.append(box);
+	stubViewerHistory("/works/merch/shirt");
 	vi.stubGlobal("document", {
 		body,
 		createElement: (tag: string) => (tag === "img" ? new Picture(tag) : new Element(tag)),

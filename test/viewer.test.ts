@@ -2,6 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 // @ts-expect-error The site's browser scripts are plain JavaScript.
 import { openPictures } from "../public/viewer.js";
+import { stubViewerHistory } from "./viewer-history.ts";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -73,6 +74,7 @@ class Element extends EventTarget {
 
 it("returns to the previous picture with Fit and Left after zooming during a failed load", async () => {
 	const body = new Element("body");
+	stubViewerHistory("/merch/shirt");
 	vi.stubGlobal("document", {
 		body,
 		createElement: (tag: string) => new Element(tag),

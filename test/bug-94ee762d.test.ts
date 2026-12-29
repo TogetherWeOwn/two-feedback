@@ -3,6 +3,7 @@ import { runInThisContext } from "node:vm";
 import { afterEach, assert, expect, it, vi } from "vitest";
 // @ts-expect-error The site's browser scripts are plain JavaScript.
 import { showMedia } from "../public/viewer.js";
+import { stubViewerHistory } from "./viewer-history.ts";
 import { item, openWorld } from "./world.ts";
 
 // Vite rejects the browser-only /viewer.js import in these two modules.
@@ -118,6 +119,7 @@ async function retry() {
 
 	const body = new Element("body");
 	let canvas: Element | undefined;
+	stubViewerHistory("/merch/triangle");
 	vi.stubGlobal("document", {
 		body,
 		createElement(tag: string) {
