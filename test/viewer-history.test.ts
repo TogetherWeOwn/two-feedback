@@ -283,19 +283,29 @@ function createBrowser(
 	const location = new URL(entries[index]?.url ?? "https://feedback.two.gg/");
 	const pending: (() => void)[] = [];
 
+	let departed: HistoryEntry | undefined;
+	function leave(url: URL, navigationType: "push" | "traverse") {
+		const activation = url.origin === location.origin ? { navigationType } : null;
+		doc.window.dispatch(Object.assign(new FakeEvent("pageswap"), { activation }));
+		departed = entries[index];
+	}
+
 	function traverse(delta: number) {
 		pending.push(() => {
 			const target = index + delta;
 			if (target < 0 || target >= entries.length) return;
 			const returns = !entries[index]?.sameDoc;
-			index = target;
-			const entry = entries[index];
+			const entry = entries[target];
 			assert.isDefined(entry);
+			if (!returns && !entry.sameDoc) leave(new URL(entry.url), "traverse");
+			index = target;
 			location.href = entry.url;
 			if (!entry.sameDoc) return;
-			const event = returns
-				? Object.assign(new FakeEvent("pageshow"), { persisted: true })
-				: new FakeEvent("popstate");
+			if (returns) {
+				doc.window.dispatch(Object.assign(new FakeEvent("pageshow"), { persisted: true }));
+				if (entry === departed) return;
+			}
+			const event = new FakeEvent("popstate");
 			event.target = doc.window;
 			doc.window.dispatch(event);
 		});
@@ -390,7 +400,9 @@ function createBrowser(
 		entries,
 		index: () => index,
 		visit(path: string) {
-			const url = new URL(path, location).href;
+			const destination = new URL(path, location);
+			leave(destination, "push");
+			const url = destination.href;
 			entries.splice(index + 1, entries.length, { state: null, url, sameDoc: false });
 			if (entries.length > 50) entries.shift();
 			index = entries.length - 1;
@@ -860,6 +872,44 @@ for (const reload of [false, true]) {
 		expect(item.location.pathname).toBe("/merch");
 	});
 }
+
+for (const target of ["grid", "item"]) {
+	it(`Forward reaches another site after a jump back to the ${target} in a full tab`, async () => {
+		const page = await openSite(Array<string>(48).fill("/merch"));
+		page.openItem("Alpha");
+		page.openPicture();
+		page.visit("https://other.example/away");
+		page.history.go(target === "grid" ? -3 : -2);
+		await page.settle();
+		if (target === "grid") {
+			expect(page.location.pathname).toBe("/merch");
+			await page.forward();
+		}
+		expect(page.location.pathname).toBe("/merch/alpha");
+		expect(page.viewerCount()).toBe(0);
+		await page.forward();
+		expect(page.location.href).toBe("https://other.example/away");
+		await page.back();
+		expect(page.location.pathname).toBe("/merch/alpha");
+		await page.back();
+		expect(page.location.pathname).toBe("/merch");
+	});
+}
+
+it("Back leaves the item after a jump to an earlier site and Forward to the end of the tab", async () => {
+	const page = await openSite(["https://other.example/prior", "/merch"]);
+	page.openItem("Alpha");
+	page.openPicture();
+	page.history.go(-3);
+	await page.settle();
+	await page.forward();
+	await page.forward();
+	await page.forward();
+	expect(page.location.pathname).toBe("/merch/alpha");
+	expect(page.viewerCount()).toBe(0);
+	await page.back();
+	expect(page.location.pathname).toBe("/merch");
+});
 
 it("reaches the later page when Forward arrives before the viewer's close event", async () => {
 	const page = await openSite();
