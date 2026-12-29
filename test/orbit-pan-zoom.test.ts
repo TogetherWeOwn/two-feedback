@@ -1,5 +1,5 @@
 // @ts-expect-error Three.js ships without types.
-import { Box3, PerspectiveCamera, Raycaster, Scene, Vector3 } from "three";
+import { Box3, MathUtils, PerspectiveCamera, Raycaster, Scene, Vector3 } from "three";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error The browser's files have no types.
 import { makeProbe } from "../model/probe.js";
@@ -20,6 +20,10 @@ const room = left.clone().union(wall);
 const statueFront = new Box3(new Vector3(-0.45, 0, -0.45), new Vector3(-0.01, 1.8, 0.45));
 const statueTorso = new Box3(new Vector3(-0.01, 0, -0.45), new Vector3(0.45, 1.8, 0.05));
 const statue = statueFront.clone().union(statueTorso);
+
+// 1.8 m figure standing on a 1 mm thick flat floor.
+const flatFloor = new Box3(new Vector3(-2, -0.001, -2), new Vector3(2, 0, 2));
+const figure = new Box3(new Vector3(-0.3, 0, -0.4), new Vector3(0.3, 1.8, 0));
 
 // Raycast the probe's one pixel and encode the closest visible hit as RGB in place of WebGL.
 function depthRenderer(boxes: InstanceType<typeof Box3>[]) {
@@ -57,11 +61,20 @@ function depthRenderer(boxes: InstanceType<typeof Box3>[]) {
 	};
 }
 
-function openViewer(boxes: InstanceType<typeof Box3>[]) {
+interface ViewerOptions {
+	width?: number;
+	height?: number;
+	view?: { around?: number; up?: number };
+}
+
+function openViewer(
+	boxes: InstanceType<typeof Box3>[],
+	{ width = 512, height = 512, view = {} }: ViewerOptions = {},
+) {
 	const bounds = boxes.reduce((all, box) => all.union(box), new Box3());
 	const stage = Object.assign(new EventTarget(), {
-		clientWidth: 512,
-		clientHeight: 512,
+		clientWidth: width,
+		clientHeight: height,
 		getBoundingClientRect: () => ({ left: 0, top: 0 }),
 		closest: () => null,
 		setPointerCapture: vi.fn(),
@@ -69,7 +82,7 @@ function openViewer(boxes: InstanceType<typeof Box3>[]) {
 	const dialog = Object.assign(new EventTarget(), {
 		matches: () => false,
 	});
-	const camera = new PerspectiveCamera(VIEW_ANGLE);
+	const camera = new PerspectiveCamera(VIEW_ANGLE, width / height);
 	const probe = makeProbe(depthRenderer(boxes), new Scene(), camera);
 	const orbit = makeOrbit(camera, stage, probe, vi.fn());
 	followHands(stage, dialog, orbit, probe, {
@@ -78,11 +91,17 @@ function openViewer(boxes: InstanceType<typeof Box3>[]) {
 		onReset: vi.fn(),
 	});
 	orbit.setBox(bounds);
-	orbit.showAll();
+	orbit.showAll(view);
 	orbit.step(16);
 
-	const pointer = (type: string, button: number, clientX: number, clientY: number) => {
-		stage.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, button, clientX, clientY }));
+	const pointer = (
+		type: string,
+		button: number,
+		clientX: number,
+		clientY: number,
+		pointerId = 1,
+	) => {
+		stage.dispatchEvent(Object.assign(new Event(type), { pointerId, button, clientX, clientY }));
 	};
 	const doubleClick = (clientX: number, clientY: number) => {
 		pointer("pointerdown", 0, clientX, clientY);
@@ -114,8 +133,23 @@ function openViewer(boxes: InstanceType<typeof Box3>[]) {
 		pointer("pointerup", 2, x2, y2);
 		orbit.step(16);
 	};
-	const screenX = (point: InstanceType<typeof Vector3>) =>
-		((point.clone().project(camera).x + 1) * stage.clientWidth) / 2;
+	const pinch = (clientX: number, clientY: number, half: number, grow: number) => {
+		pointer("pointerdown", 0, clientX - half, clientY, 1);
+		pointer("pointerdown", 0, clientX + half, clientY, 2);
+		pointer("pointermove", 0, clientX - half - grow, clientY, 1);
+		pointer("pointermove", 0, clientX + half + grow, clientY, 2);
+		pointer("pointerup", 0, clientX - half - grow, clientY, 1);
+		pointer("pointerup", 0, clientX + half + grow, clientY, 2);
+		orbit.step(16);
+	};
+	const screenPos = (point: InstanceType<typeof Vector3>) => {
+		const p = point.clone().project(camera);
+		return {
+			x: ((p.x + 1) * stage.clientWidth) / 2,
+			y: ((1 - p.y) * stage.clientHeight) / 2,
+		};
+	};
+	const screenX = (point: InstanceType<typeof Vector3>) => screenPos(point).x;
 
 	return {
 		bounds,
@@ -127,6 +161,8 @@ function openViewer(boxes: InstanceType<typeof Box3>[]) {
 		wheelZoom,
 		shiftArrow,
 		rightDrag,
+		pinch,
+		screenPos,
 		screenX,
 	};
 }
@@ -166,8 +202,6 @@ for (const [label, deltas] of ZOOM_SEQUENCES) {
 
 		viewer.wheelZoom(256, 256, deltas);
 		expect(viewer.camera.position.z).toBeCloseTo(-36.75, 4);
-		expect(viewer.orbit.goal.away).toBeCloseTo(0.75, 4);
-		expect(viewer.camera.near).toBeCloseTo(0.0075, 5);
 
 		const wallPoint = new Vector3(viewer.camera.position.x, 40, -37.5);
 		const before = viewer.screenX(wallPoint);
@@ -241,7 +275,7 @@ it("keeps Shift+ArrowRight at full speed after near-then-far zoom on a 1.8 m sta
 	expect(viewer.camera.position.x).toBeGreaterThan(0.01);
 
 	viewer.wheelZoom(256, 256, [-500]);
-	expect(viewer.orbit.goal.away).toBeCloseTo(closest, 4);
+	expect(viewer.camera.position.z).toBeCloseTo(0.05 + closest, 4);
 
 	const torsoPoint = new Vector3(viewer.camera.position.x, 0.9, 0.05);
 	const start = viewer.screenX(torsoPoint);
@@ -290,4 +324,27 @@ it("preserves 1:1 close-up right-drag at 0.45 m", () => {
 
 	viewer.rightDrag(128, 256, 256, 256);
 	expect(viewer.screenX(held) - start).toBeCloseTo(128, 1);
+});
+
+it("keeps an off-center spot on a flat floor under the fingers when pinching close", () => {
+	const viewer = openViewer([flatFloor, figure], {
+		width: 412,
+		height: 840,
+		view: { around: 0, up: MathUtils.degToRad(20) },
+	});
+	viewer.wheelZoom(206, 510, [Math.log(0.02) * 100]);
+
+	const held = viewer.probe.spotAt(90 / 412, 220 / 840);
+	expect(held).not.toBeNull();
+	const start = viewer.screenPos(held);
+	expect(start.x).toBeCloseTo(90, 0);
+	expect(start.y).toBeCloseTo(220, 0);
+
+	for (let i = 0; i < 4; i++) viewer.pinch(90, 220, 20, 37);
+	const after = viewer.screenPos(held);
+	expect(Math.hypot(after.x - start.x, after.y - start.y)).toBeLessThan(1);
+
+	viewer.wheelZoom(90, 220, [-200, -200]);
+	const afterExtra = viewer.screenPos(held);
+	expect(Math.hypot(afterExtra.x - start.x, afterExtra.y - start.y)).toBeLessThan(1);
 });

@@ -142,14 +142,11 @@ export function makeOrbit(camera, stage, probe, onMove) {
 	function zoom(factor, spot = goal.at, speed = FOLLOW) {
 		goal.away += extra;
 		extra = 0;
-		const { front } = axesOf(goal);
-		const place = placeOf(goal);
-		const reach = place.distanceTo(spot);
+		const reach = placeOf(goal).distanceTo(spot);
 		const by =
 			factor < 1 ? clamp(closest() / reach, factor, 1) : clamp(furthest() / goal.away, 1, factor);
-		place.sub(spot).multiplyScalar(by).add(spot);
-		goal.away = Math.max(goal.away * by, closest());
-		goal.at.copy(place).addScaledVector(front, -goal.away);
+		goal.at.sub(spot).multiplyScalar(by).add(spot);
+		goal.away *= by;
 		stayNear();
 		isWhole = false;
 		change(speed);
