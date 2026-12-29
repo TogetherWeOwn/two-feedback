@@ -29,28 +29,33 @@ let openViewer = null;
 
 // A viewer's history entry stays behind without its dialog, and nothing opens it again.
 const isLeftOver = () => !openViewer && Boolean(history.state?.viewer);
-let isReturning = false;
+let skipping = null;
 
 /** Goes back to the item, past every entry the viewer left. */
 function returnToItem() {
-	isReturning = true;
+	skipping = { direction: "back" };
 	history.back();
 }
 
-function restoreViewerEntry(fromHistory) {
-	if (!history.state?.viewer) return;
-	// A full tab drops an old entry when it adds a page. Remember the return across reloads.
-	if (fromHistory && !history.state.viewerHasNext) {
+function rememberNextPage() {
+	if (history.state?.viewer && !history.state.viewerHasNext) {
 		history.replaceState({ ...history.state, viewerHasNext: true }, "", location.href);
 	}
-	if (!openViewer) returnToItem();
 }
 
+// A history jump can skip the viewer. A full tab won't reveal a later cross-site page.
+globalThis.addEventListener?.("pageswap", (event) => {
+	if (event.activation === null) rememberNextPage();
+});
 if (globalThis.history && isLeftOver()) {
-	restoreViewerEntry(performance.getEntriesByType?.("navigation")[0]?.type === "back_forward");
+	if (performance.getEntriesByType?.("navigation")[0]?.type === "back_forward") rememberNextPage();
+	returnToItem();
 }
 globalThis.addEventListener?.("pageshow", (event) => {
-	if (event.persisted) restoreViewerEntry(true);
+	if (!event.persisted) return;
+	skipping = null;
+	rememberNextPage();
+	if (isLeftOver()) returnToItem();
 });
 
 globalThis.addEventListener?.("popstate", (event) => {
@@ -64,18 +69,25 @@ globalThis.addEventListener?.("popstate", (event) => {
 		return;
 	}
 	if (!isLeftOver()) {
-		isReturning = false;
+		// The cross-site jump could have gone backward. If Forward never left this
+		// document, the next Back must pass the duplicate item as well.
+		if (skipping?.direction === "forward" && skipping.from === location.href) {
+			event.stopImmediatePropagation();
+			returnToItem();
+		} else skipping = null;
 		return;
 	}
 	event.stopImmediatePropagation();
 	// Forward from the item continues to a later page, if there is one.
 	const isForward =
-		!isReturning &&
+		!skipping &&
 		(history.state.viewerHasNext ||
 			globalThis.navigation?.canGoForward ||
 			history.length > history.state.length);
-	isReturning = true;
-	history.go(isForward ? 1 : -1);
+	if (isForward) {
+		skipping = { direction: "forward", from: location.href };
+		history.forward();
+	} else returnToItem();
 });
 
 /** A window over everything else. Escape and the browser's back button close it too. */
@@ -92,6 +104,7 @@ function openWindow(label, tools, stage) {
 		stage,
 	);
 	const step = `${viewerRun}:${++viewerStep}`;
+	skipping = null;
 	const base = history.state && typeof history.state === "object" ? history.state : null;
 	history.pushState({ ...base, viewer: step }, "", location.href);
 	// The entry is the last one now. A longer history later means that a page follows it.
