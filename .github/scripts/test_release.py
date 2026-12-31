@@ -26,6 +26,7 @@ class Release(unittest.TestCase):
             doc = yaml.load((directory / name).read_text(), Loader=Workflow)
             if name == "review-holds.yml":
                 self.assertEqual(set(doc["on"]), {"pull_request"})
+                self.assertEqual(set(doc["on"]["pull_request"]), {"types"})
                 self.assertEqual(set(doc["on"]["pull_request"]["types"]), {
                     "opened", "synchronize", "reopened", "labeled", "unlabeled",
                     "ready_for_review", "converted_to_draft", "edited",
@@ -35,7 +36,11 @@ class Release(unittest.TestCase):
                 holds = doc["jobs"]["holds"]
                 self.assertEqual(holds["name"], "Review hold history")
                 self.assertFalse({"permissions", "environment", "uses", "if"} & holds.keys())
-                self.assertFalse(any("uses" in step for step in holds["steps"]))
+                self.assertNotIn("continue-on-error", holds)
+                self.assertEqual(len(holds["steps"]), 1)
+                step = holds["steps"][0]
+                self.assertFalse({"if", "continue-on-error", "uses"} & step.keys())
+                self.assertIn("python3 -IS", step["run"])
                 continue
             if name == "ci.yml":
                 self.assertEqual(doc["on"], {"pull_request": "", "push": {"branches": ["main"]}})
