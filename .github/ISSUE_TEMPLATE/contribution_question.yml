@@ -18,3 +18,10 @@ body:
       label: What would you like to know about contributing?
     validations:
       required: true
+  - type: checkboxes
+    id: pii_confirmed
+    attributes:
+      label: Privacy checklist
+      options:
+        - label: I checked all pasted material and attachments for personal data, customer data, credentials, and redacted fragments. None are included.
+          required: true
