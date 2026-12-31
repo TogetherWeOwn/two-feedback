@@ -3,16 +3,19 @@
 ## Supported versions
 
 Only the latest release is supported. Fixes land in a new release; older
-releases are not patched.
+releases are not patched. If there is no release, include the exact affected
+commit SHA in your private report.
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities **privately** through GitHub's private vulnerability
-reporting (the repo's Security tab, "Report a vulnerability"). Do not open a public
-issue for a vulnerability, and do not paste secrets, tokens, credentials or customer
-data into any issue, comment or PR — not even redacted-looking fragments.
-If you pasted one by accident, say so in the private report so the credential owner
-can decide what to do. We aim to acknowledge reports within 3 working days.
+Use [GitHub private vulnerability reporting](https://github.com/TogetherWeOwn/two-feedback/security/advisories/new)
+for suspected vulnerabilities and accidental disclosure. Describe accidental exposure
+without repeating the material so the credential owner can respond. We aim to
+acknowledge reports within 3 working days.
+
+Do not post personal data, customer data, credentials, or redacted fragments in
+public issues, comments, or pull requests. Check file paths, screenshots, and logs
+before sharing them.
 
 ## Scope notes
 

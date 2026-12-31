@@ -5,6 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
+        > **Public form:** Report suspected vulnerabilities or accidental disclosure through
+        > [TWO Feedback’s private vulnerability reporting](https://github.com/TogetherWeOwn/two-feedback/security/advisories/new).
+        > Describe the incident there without repeating the exposed material.
+        >
+        > Do not include personal data, customer data, credentials, or redacted fragments
+        > in any public report or comment. This includes file paths, screenshots, and logs.
+
         Thanks for proposing an improvement. Describe the problem first — a good proposal
         can be accepted on the strength of its motivation alone.
   - type: textarea
