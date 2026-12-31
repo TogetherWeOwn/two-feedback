@@ -21,7 +21,7 @@ class Release(unittest.TestCase):
     def test_policy(self):
         directory = Path(".github/workflows")
         files = {f.name for f in directory.iterdir() if f.suffix.lower() in (".yaml", ".yml")}
-        self.assertEqual(files, {"ci.yml", "deploy-production.yml", "review-holds.yml"})
+        self.assertEqual(files, {"ci.yml", "deploy-production.yml", "review-holds.yml", "codex-agent.yml"})
         for name in files:
             doc = yaml.load((directory / name).read_text(), Loader=Workflow)
             if name == "review-holds.yml":
@@ -41,6 +41,20 @@ class Release(unittest.TestCase):
                 step = holds["steps"][0]
                 self.assertFalse({"if", "continue-on-error", "uses"} & step.keys())
                 self.assertIn("python3 -IS", step["run"])
+                continue
+            if name == "codex-agent.yml":
+                self.assertEqual(set(doc["on"]), {"workflow_dispatch"})
+                self.assertEqual(doc["permissions"], {"contents": "read"})
+                self.assertEqual(set(doc["jobs"]), {"codex"})
+                job = doc["jobs"]["codex"]
+                self.assertEqual(job["environment"], "codex-live")
+                self.assertFalse({"permissions", "uses"} & job.keys())
+                self.assertEqual(job["if"].strip(), (
+                    "github.repository == inputs.repo && "
+                    "github.repository_id == vars.GH_OFFLOAD_CODEX_REPO_ID && "
+                    "github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && "
+                    "github.event.repository.private == false"
+                ))
                 continue
             if name == "ci.yml":
                 self.assertEqual(doc["on"], {"pull_request": "", "push": {"branches": ["main"]}})
