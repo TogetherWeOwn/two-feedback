@@ -21,7 +21,7 @@ body:
       options:
         - label: I searched existing open and closed issues and this is not a duplicate.
           required: true
-        - label: I can reproduce on the latest `main`.
+        - label: I can reproduce on the latest `main` or the currently supported release.
           required: true
   - type: textarea
     id: what-happened
@@ -42,7 +42,7 @@ body:
     attributes:
       label: Steps to reproduce
       description: Numbered steps a maintainer can follow.
-      value: |
+      placeholder: |
         1.
         2.
         3.
