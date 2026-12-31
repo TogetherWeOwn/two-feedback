@@ -21,9 +21,27 @@ class Release(unittest.TestCase):
     def test_policy(self):
         directory = Path(".github/workflows")
         files = {f.name for f in directory.iterdir() if f.suffix.lower() in (".yaml", ".yml")}
-        self.assertEqual(files, {"ci.yml", "deploy-production.yml"})
+        self.assertEqual(files, {"ci.yml", "deploy-production.yml", "review-holds.yml"})
         for name in files:
             doc = yaml.load((directory / name).read_text(), Loader=Workflow)
+            if name == "review-holds.yml":
+                self.assertEqual(set(doc["on"]), {"pull_request"})
+                self.assertEqual(set(doc["on"]["pull_request"]), {"types"})
+                self.assertEqual(set(doc["on"]["pull_request"]["types"]), {
+                    "opened", "synchronize", "reopened", "labeled", "unlabeled",
+                    "ready_for_review", "converted_to_draft", "edited",
+                })
+                self.assertEqual(doc["permissions"], {"issues": "read", "pull-requests": "read"})
+                self.assertEqual(set(doc["jobs"]), {"holds"})
+                holds = doc["jobs"]["holds"]
+                self.assertEqual(holds["name"], "Review hold history")
+                self.assertFalse({"permissions", "environment", "uses", "if"} & holds.keys())
+                self.assertNotIn("continue-on-error", holds)
+                self.assertEqual(len(holds["steps"]), 1)
+                step = holds["steps"][0]
+                self.assertFalse({"if", "continue-on-error", "uses"} & step.keys())
+                self.assertIn("python3 -IS", step["run"])
+                continue
             if name == "ci.yml":
                 self.assertEqual(doc["on"], {"pull_request": "", "push": {"branches": ["main"]}})
                 self.assertEqual(set(doc["jobs"]), {"check"})

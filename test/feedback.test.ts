@@ -791,6 +791,7 @@ describe("what the privacy page promises", () => {
 	});
 
 	it("forgets an unconfirmed address after 30 days and keeps the answers", async () => {
+		vi.setSystemTime(new Date("2026-12-25T09:00:00Z"));
 		const world = await openShop();
 		const device = world.openDevice();
 		await device.submit(answers);
@@ -806,6 +807,7 @@ describe("what the privacy page promises", () => {
 	});
 
 	it("takes the name out of the notes when it forgets who wrote them", async () => {
+		vi.setSystemTime(new Date("2026-12-25T09:00:00Z"));
 		const world = await openShop();
 		await world
 			.openDevice()
@@ -819,6 +821,7 @@ describe("what the privacy page promises", () => {
 	});
 
 	it("deletes feedback after two years, also when it has no person anymore", async () => {
+		vi.setSystemTime(new Date("2026-12-25T09:00:00Z"));
 		const world = await openShop();
 		await world.openDevice().submit(answers);
 		vi.setSystemTime(new Date("2027-02-15T09:00:00Z"));
