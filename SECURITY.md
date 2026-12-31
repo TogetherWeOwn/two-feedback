@@ -13,6 +13,8 @@ for suspected vulnerabilities and accidental disclosure. Describe accidental exp
 without repeating the material so the credential owner can respond. We aim to
 acknowledge reports within 3 working days.
 
+Do not open a public issue for a vulnerability.
+
 Do not post personal data, customer data, credentials, or redacted fragments in
 public issues, comments, or pull requests. Check file paths, screenshots, and logs
 before sharing them.
