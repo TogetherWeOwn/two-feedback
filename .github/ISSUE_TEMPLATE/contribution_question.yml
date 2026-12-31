@@ -1,0 +1,27 @@
+name: Contribution question
+description: Ask how to contribute to TWO Feedback
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Public form:** Report suspected vulnerabilities or accidental disclosure through
+        > [TWO Feedback’s private vulnerability reporting](https://github.com/TogetherWeOwn/two-feedback/security/advisories/new).
+        > Describe the incident there without repeating the exposed material.
+        >
+        > Do not include personal data, customer data, credentials, or redacted fragments
+        > in any public report or comment. This includes file paths, screenshots, and logs.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know about contributing?
+    validations:
+      required: true
+  - type: checkboxes
+    id: pii_confirmed
+    attributes:
+      label: Privacy checklist
+      options:
+        - label: I checked all pasted material and attachments for personal data, customer data, credentials, and redacted fragments. None are included.
+          required: true
