@@ -604,6 +604,58 @@ describe("email updates", () => {
 		expect(world.mails).toHaveLength(before + 2);
 	});
 
+	it("send a delayed announcement only once across overlapping ticks", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		world.outside.afterMail = async () => {
+			world.outside.afterMail = async () => {};
+			await announce();
+			await world.tick(5);
+		};
+		await world.tick(24 * 60);
+		await world.tick(5);
+		expect(world.mails).toHaveLength(before + 1);
+	});
+
+	it("retry when the reservation fails before sending", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		await env.DB.prepare(
+			"CREATE TRIGGER fail_claim BEFORE UPDATE OF error ON announcements WHEN NEW.error IS NOT NULL BEGIN SELECT RAISE(ABORT, 'claim failed'); END",
+		).run();
+		try {
+			await expect(world.tick()).rejects.toThrow("claim failed");
+			expect(world.mails).toHaveLength(before);
+		} finally {
+			await env.DB.prepare("DROP TRIGGER fail_claim").run();
+		}
+		await world.tick(24 * 60);
+		await world.tick(5);
+		expect(world.mails).toHaveLength(before + 1);
+	});
+
+	it("do not replay an accepted announcement after a failed completion write", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		await env.DB.prepare(
+			"CREATE TRIGGER fail_completion BEFORE UPDATE OF sent_at ON announcements BEGIN SELECT RAISE(ABORT, 'completion lost'); END",
+		).run();
+		try {
+			await expect(world.tick()).rejects.toThrow("completion lost");
+		} finally {
+			await env.DB.prepare("DROP TRIGGER fail_completion").run();
+		}
+		await world.tick(24 * 60);
+		await world.tick(5);
+		expect(world.mails).toHaveLength(before + 1);
+	});
+
 	it.each([24 * 60, 24 * 60 + 5])("resume after emails are off for %i minutes", async (minutes) => {
 		const { world, sam, announce } = await subscriber();
 		await sam.open(world.linkFor("sam@example.com"));

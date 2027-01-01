@@ -76,10 +76,12 @@ const HEARS = `p.updates_at IS NOT NULL AND p.email_confirmed_at IS NOT NULL AND
 	AND EXISTS (SELECT 1 FROM items i WHERE i.type = t.slug
 		AND (i.visibility = 'public' OR (i.visibility = 'invited' AND p.is_invited = 1)))`;
 
+const ATTEMPT = "Delivery unconfirmed";
+
 /** Who hears about a type and has no email about it on the way. */
 const READERS = `SELECT p.id FROM people p, types t WHERE t.slug = ?1 AND ${HEARS}
 	AND NOT EXISTS (SELECT 1 FROM announcements a WHERE a.type = t.slug AND a.person_id = p.id
-		AND (a.sent_at IS NULL AND a.error IS NULL))`;
+		AND a.sent_at IS NULL AND (a.error IS NULL OR a.error LIKE '${ATTEMPT} %'))`;
 
 export async function countReaders(db: D1Database, type: string) {
 	const count = await db
@@ -112,7 +114,7 @@ export async function dropAnnouncements(db: D1Database, type: string) {
 /** Looks again before every email, so nothing goes out after Rick hides the items or turns emails off. */
 export async function sendAnnouncements(env: Env) {
 	const next = env.DB.prepare(
-		`SELECT a.id, p.email, p.stop_token, t.slug, t.title, t.description
+		`SELECT a.id, a.person_id, a.created_at, p.email, p.stop_token, t.slug, t.title, t.description
 		FROM announcements a JOIN people p ON p.id = a.person_id JOIN types t ON t.slug = a.type
 		WHERE a.sent_at IS NULL AND a.error IS NULL AND ${HEARS}
 		LIMIT 1`,
@@ -121,6 +123,8 @@ export async function sendAnnouncements(env: Env) {
 		if (!(await isOn(env.DB, "emails"))) return;
 		const row = await next.first<{
 			id: number;
+			person_id: number;
+			created_at: number;
 			email: string;
 			stop_token: string;
 			slug: string;
@@ -129,12 +133,28 @@ export async function sendAnnouncements(env: Env) {
 		}>();
 		if (!row) return;
 		const mail = newsMail(row.title, row.description, `${env.SITE_URL}/${row.slug}`);
+		const attempt = `${ATTEMPT} ${crypto.randomUUID()}`;
+		const claim = await env.DB.prepare(
+			`UPDATE announcements SET error = ? WHERE id = ? AND person_id = ? AND type = ?
+			AND created_at = ? AND sent_at IS NULL AND error IS NULL`,
+		)
+			.bind(attempt, row.id, row.person_id, row.slug, row.created_at)
+			.run()
+			.catch(async (cause) => {
+				await env.DB.prepare("UPDATE announcements SET error = NULL WHERE id = ? AND error = ?")
+					.bind(row.id, attempt)
+					.run();
+				throw cause;
+			});
+		if (!claim.meta.changes) continue;
 		const error = await sendMail(env, row, mail).then(
 			() => null,
 			() => "The email was not sent",
 		);
-		await env.DB.prepare("UPDATE announcements SET sent_at = ?, error = ? WHERE id = ?")
-			.bind(error ? null : Date.now(), error, row.id)
+		await env.DB.prepare(
+			"UPDATE announcements SET sent_at = ?, error = ? WHERE id = ? AND error = ?",
+		)
+			.bind(error ? null : Date.now(), error, row.id, attempt)
 			.run();
 	}
 }
