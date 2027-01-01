@@ -604,6 +604,139 @@ describe("email updates", () => {
 		expect(world.mails).toHaveLength(before + 2);
 	});
 
+	it.each(["active", "unconfirmed"])(
+		"preserve %s attempts across visibility changes",
+		async (state) => {
+			const { world, sam, announce } = await subscriber();
+			await sam.open(world.linkFor("sam@example.com"));
+			await announce();
+			const before = world.mails.length;
+			const republish = async () => {
+				await world.show("private", ["fish", "lamp"]);
+				await world.show("public", ["fish", "lamp"]);
+				await announce();
+			};
+			if (state === "active") {
+				world.outside.afterMail = async () => {
+					world.outside.afterMail = async () => {};
+					await republish();
+				};
+				await world.tick();
+			} else {
+				await env.DB.prepare(
+					"CREATE TRIGGER lose_result BEFORE UPDATE OF sent_at ON announcements BEGIN SELECT RAISE(ABORT, 'lost result'); END",
+				).run();
+				try {
+					await expect(world.tick()).rejects.toThrow("lost result");
+				} finally {
+					await env.DB.prepare("DROP TRIGGER lose_result").run();
+				}
+				await republish();
+			}
+			await world.tick(24 * 60);
+			expect(world.mails).toHaveLength(before + 1);
+		},
+	);
+
+	it.each([
+		"UPDATE items SET visibility = 'private'",
+		"UPDATE settings SET value = 'off' WHERE key = 'emails'",
+		"UPDATE people SET updates_at = NULL",
+	])("recheck eligibility before reserving after %s", async (change) => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		const prepare = env.DB.prepare.bind(env.DB);
+		const spy = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+			const statement = prepare(sql);
+			if (sql.includes("FROM announcements a JOIN people")) {
+				const first = statement.first.bind(statement);
+				vi.spyOn(statement, "first").mockImplementationOnce(async () => {
+					const row = await first();
+					await prepare(change).run();
+					return row;
+				});
+			}
+			return statement;
+		});
+		try {
+			await world.tick(24 * 60);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(world.mails).toHaveLength(before);
+	});
+
+	it("send a delayed announcement only once across overlapping ticks", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		world.outside.afterMail = async () => {
+			world.outside.afterMail = async () => {};
+			await announce();
+			await world.tick(5);
+		};
+		await world.tick(24 * 60);
+		await world.tick(5);
+		expect(world.mails).toHaveLength(before + 1);
+	});
+
+	it("retry when the reservation fails before sending", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		await env.DB.prepare(
+			"CREATE TRIGGER fail_claim BEFORE UPDATE OF error ON announcements WHEN NEW.error IS NOT NULL BEGIN SELECT RAISE(ABORT, 'claim failed'); END",
+		).run();
+		try {
+			await expect(world.tick()).rejects.toThrow("claim failed");
+			expect(world.mails).toHaveLength(before);
+		} finally {
+			await env.DB.prepare("DROP TRIGGER fail_claim").run();
+		}
+		await world.tick(24 * 60);
+		await world.tick(5);
+		expect(world.mails).toHaveLength(before + 1);
+	});
+
+	it("do not replay an accepted announcement after a failed completion write", async () => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		await env.DB.prepare(
+			"CREATE TRIGGER fail_completion BEFORE UPDATE OF sent_at ON announcements BEGIN SELECT RAISE(ABORT, 'completion lost'); END",
+		).run();
+		try {
+			await expect(world.tick()).rejects.toThrow("completion lost");
+		} finally {
+			await env.DB.prepare("DROP TRIGGER fail_completion").run();
+		}
+		await world.tick(24 * 60);
+		await world.tick(5);
+		expect(world.mails).toHaveLength(before + 1);
+	});
+
+	it.each([24 * 60, 24 * 60 + 5])("resume after emails are off for %i minutes", async (minutes) => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		const updates = () => world.mails.slice(1).map((mail) => mail.subject);
+		await announce();
+		await world.dash("/settings", { emails: "off" });
+		await world.tick(minutes);
+		expect(updates()).toEqual([]);
+
+		await world.dash("/settings", { emails: "on" });
+		await world.tick();
+		expect(updates()).toEqual(["New to look at: Merch"]);
+		await announce();
+		await world.tick(5);
+		expect(updates()).toEqual(["New to look at: Merch", "New to look at: Merch"]);
+	});
+
 	it.each([
 		{ label: "an empty string", reason: "" },
 		{ label: "a string", reason: "synthetic-secret" },

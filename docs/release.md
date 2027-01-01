@@ -12,6 +12,18 @@ reviewer with self-approval disabled can check the pending run against the appro
 successful main push Check. Reject a mismatch. Keep deployment credentials only in production
 and drain jobs that already received access before changing the environment policy.
 
+## Check queued announcements before upgrading
+
+The sender now processes pending announcements older than a day. Before the first
+upgrade, pause email and reconcile pending rows (`sent_at IS NULL AND error IS NULL`)
+against provider records. Older versions could send mail without recording success.
+Keep email paused if an old attempt is uncertain.
+
+A row marked `Delivery unconfirmed <id>` may still be sending. After the worker
+has stopped, check provider records before resolving it. Record confirmed acceptance
+as sent. Only clear the marker for retry if you can prove no message was accepted.
+Leave unknown outcomes alone to avoid duplicate mail.
+
 ## Publish
 
 Keep main still through verification. Confirm the production environment allows only tags matching
