@@ -808,6 +808,7 @@ describe("what the privacy page promises", () => {
 	});
 
 	it("forgets an unconfirmed address after 30 days and keeps the answers", async () => {
+		vi.setSystemTime(new Date("2026-12-25T09:00:00Z"));
 		const world = await openShop();
 		const device = world.openDevice();
 		await device.submit(answers);
@@ -823,6 +824,7 @@ describe("what the privacy page promises", () => {
 	});
 
 	it("takes the name out of the notes when it forgets who wrote them", async () => {
+		vi.setSystemTime(new Date("2026-12-25T09:00:00Z"));
 		const world = await openShop();
 		await world
 			.openDevice()
@@ -836,6 +838,7 @@ describe("what the privacy page promises", () => {
 	});
 
 	it("deletes feedback after two years, also when it has no person anymore", async () => {
+		vi.setSystemTime(new Date("2026-12-25T09:00:00Z"));
 		const world = await openShop();
 		await world.openDevice().submit(answers);
 		vi.setSystemTime(new Date("2027-02-15T09:00:00Z"));
@@ -847,6 +850,25 @@ describe("what the privacy page promises", () => {
 		await world.tick();
 		expect([await count("people"), await count("feedback")]).toEqual([1, 1]);
 		vi.setSystemTime(new Date("2029-02-20T09:00:00Z"));
+		await world.tick();
+		expect([await count("people"), await count("feedback")]).toEqual([0, 0]);
+	});
+
+	it.each([
+		["2027-03-01", "2029-02-28", "2029-03-01"],
+		["2026-03-01", "2028-02-29", "2028-03-01"],
+		["2028-02-29", "2030-02-28", "2030-03-01"],
+		["2028-03-01", "2030-02-28", "2030-03-01"],
+	])("keeps details and answers from %s for two calendar years", async (saved, early, due) => {
+		vi.setSystemTime(`${saved}T09:00:00Z`);
+		const { world } = await openForSam();
+		await world.openDevice().submit(answers, { name: "Kim", email: "kim@example.com" });
+
+		vi.setSystemTime(`${early}T09:00:01Z`);
+		await world.tick();
+		expect([await count("people"), await count("feedback")]).toEqual([1, 2]);
+
+		vi.setSystemTime(`${due}T09:00:00Z`);
 		await world.tick();
 		expect([await count("people"), await count("feedback")]).toEqual([0, 0]);
 	});

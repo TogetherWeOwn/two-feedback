@@ -22,11 +22,79 @@ export const onPlainClick = (act) => (event) => {
 export const quiet = (textContent, onclick, props = {}) =>
 	make("button", { type: "button", className: "quiet", textContent, onclick, ...props });
 
-/** A window over everything else. Escape and the phone's own back button close it too. */
+const PASS_KEYS = new Set(["Tab", "Escape", "Shift", "Control", "Meta", "Alt", "AltGraph"]);
+const viewerRun = Math.random().toString(36).slice(2);
+let viewerStep = 0;
+let openViewer = null;
+
+// A viewer's history entry stays behind without its dialog, and nothing opens it again.
+const isLeftOver = () => !openViewer && Boolean(history.state?.viewer);
+let skipping = null;
+
+/** Goes back to the item, past every entry the viewer left. */
+function returnToItem() {
+	skipping = { direction: "back" };
+	history.back();
+}
+
+function rememberNextPage() {
+	if (history.state?.viewer && !history.state.viewerHasNext) {
+		history.replaceState({ ...history.state, viewerHasNext: true }, "", location.href);
+	}
+}
+
+// A history jump can skip the viewer. A full tab won't reveal a later cross-site page.
+globalThis.addEventListener?.("pageswap", (event) => {
+	if (event.activation === null) rememberNextPage();
+});
+if (globalThis.history && isLeftOver()) {
+	if (performance.getEntriesByType?.("navigation")[0]?.type === "back_forward") rememberNextPage();
+	returnToItem();
+}
+globalThis.addEventListener?.("pageshow", (event) => {
+	if (!event.persisted) return;
+	skipping = null;
+	rememberNextPage();
+	if (isLeftOver()) returnToItem();
+});
+
+globalThis.addEventListener?.("popstate", (event) => {
+	if (openViewer) {
+		if (history.state?.viewer !== openViewer.step) {
+			// Forward can arrive before the browser delivers the close event.
+			const { dialog } = openViewer;
+			openViewer = null;
+			dialog.close();
+		}
+		return;
+	}
+	if (!isLeftOver()) {
+		// The cross-site jump could have gone backward. If Forward never left this
+		// document, the next Back must pass the duplicate item as well.
+		if (skipping?.direction === "forward" && skipping.from === location.href) {
+			event.stopImmediatePropagation();
+			returnToItem();
+		} else skipping = null;
+		return;
+	}
+	event.stopImmediatePropagation();
+	// Forward from the item continues to a later page, if there is one.
+	const isForward =
+		!skipping &&
+		(history.state.viewerHasNext ||
+			globalThis.navigation?.canGoForward ||
+			history.length > history.state.length);
+	if (isForward) {
+		skipping = { direction: "forward", from: location.href };
+		history.forward();
+	} else returnToItem();
+});
+
+/** A window over everything else. Escape and the browser's back button close it too. */
 function openWindow(label, tools, stage) {
 	const dialog = make(
 		"dialog",
-		{ className: "viewer", ariaLabel: label },
+		{ className: "viewer", ariaLabel: label, tabIndex: -1 },
 		make(
 			"header",
 			{ className: "viewer-top" },
@@ -35,9 +103,38 @@ function openWindow(label, tools, stage) {
 		),
 		stage,
 	);
+	const step = `${viewerRun}:${++viewerStep}`;
+	skipping = null;
+	const base = history.state && typeof history.state === "object" ? history.state : null;
+	history.pushState({ ...base, viewer: step }, "", location.href);
+	// The entry is the last one now. A longer history later means that a page follows it.
+	history.replaceState({ ...history.state, length: history.length }, "", location.href);
+	openViewer = { step, dialog };
+	const keys = new AbortController();
+	const keepKeys = (event) => {
+		if (
+			!dialog.open ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.altKey ||
+			PASS_KEYS.has(event.key) ||
+			(event.target !== globalThis && dialog.contains(event.target))
+		) {
+			return;
+		}
+		event.stopImmediatePropagation();
+		dialog.focus({ preventScroll: true });
+	};
 	// The page underneath has keys of its own.
 	dialog.addEventListener("keydown", (event) => event.stopPropagation());
-	dialog.addEventListener("close", () => dialog.remove());
+	globalThis.addEventListener?.("keydown", keepKeys, { capture: true, signal: keys.signal });
+	dialog.addEventListener("close", () => {
+		keys.abort();
+		dialog.remove();
+		if (openViewer?.step !== step) return;
+		openViewer = null;
+		if (history.state?.viewer === step) returnToItem();
+	});
 	document.body.append(dialog);
 	dialog.showModal();
 	return dialog;
@@ -55,9 +152,10 @@ export function openPictures(pictures, start = 0) {
 	const stage = make("div", { className: "viewer-stage" }, image);
 	const caption = make("p", { data: { "aria-live": "polite" } });
 	const size = make("output");
-	const step = (by, label) => quiet(label, () => go(by), { hidden: pictures.length < 2 });
-	const back = step(-1, "Back");
-	const next = step(1, "Next");
+	const step = (by, label, disabled) =>
+		quiet(label, () => go(by), { hidden: pictures.length < 2, disabled });
+	const back = step(-1, "Back", start === 0);
+	const next = step(1, "Next", start === pictures.length - 1);
 
 	const wide = () => stage.clientWidth / image.naturalWidth;
 	/** The whole picture on the stage. A tiny one doesn't grow until it's a blur. */
@@ -116,8 +214,12 @@ export function openPictures(pictures, start = 0) {
 		const { src, full, alt } = pictures[at];
 		const count = pictures.length > 1 ? `${at + 1} of ${pictures.length}. ` : "";
 		caption.textContent = count + alt;
+		const losingFocus =
+			(at === 0 && document.activeElement === back) ||
+			(at === pictures.length - 1 && document.activeElement === next);
 		back.disabled = at === 0;
 		next.disabled = at === pictures.length - 1;
+		if (losingFocus) dialog.focus({ preventScroll: true });
 		isFitted = true;
 		stage.classList.add("waiting");
 		stage.dataset.note = "Loading";
@@ -130,7 +232,14 @@ export function openPictures(pictures, start = 0) {
 			}
 			stage.dataset.note = file === src && full ? "Loading the full size" : "";
 		}
-		if (stage.classList.contains("waiting")) stage.dataset.note = "This picture didn't load";
+		if (stage.classList.contains("waiting")) {
+			image = make("img");
+			stage.replaceChildren(image);
+			isFitted = true;
+			stage.classList.remove("zoomed");
+			size.textContent = "";
+			stage.dataset.note = "This picture didn't load";
+		}
 	}
 
 	function go(by) {
@@ -292,8 +401,6 @@ function loadViewer() {
 function openModel(model) {
 	const stage = make("div", { className: "model" });
 	const dialog = openWindow(model.alt, [make("p", { textContent: model.alt })], stage);
-	const closing = new AbortController();
-	dialog.addEventListener("close", () => closing.abort());
 
 	const wait = (...children) =>
 		stage.replaceChildren(
@@ -305,22 +412,27 @@ function openModel(model) {
 			),
 		);
 
-	function fail(error) {
-		if (closing.signal.aborted) return;
-		if (error) console.error(error);
-		const again = quiet("Try again", start);
-		const why = error?.advice ?? "The 3D model didn't load. Check your connection.";
-		wait(make("p", { role: "alert", textContent: why }), again);
-		again.focus();
-	}
-
 	async function start() {
+		const attempt = new AbortController();
+		const { signal } = attempt;
+		dialog.addEventListener("close", () => attempt.abort(), { signal });
+
+		function fail(error) {
+			if (signal.aborted) return;
+			attempt.abort();
+			if (error) console.error(error);
+			const again = quiet("Try again", start);
+			const why = error?.advice ?? "The 3D model didn't load. Check your connection.";
+			wait(make("p", { role: "alert", textContent: why }), again);
+			again.focus();
+		}
+
 		const bar = make("progress", { ariaLabel: "How much is here" });
 		wait(make("p", { role: "status", textContent: "Loading the 3D model" }), bar);
 		try {
 			const { inspect } = await loadViewer();
 			await inspect(stage, model, {
-				signal: closing.signal,
+				signal,
 				onProgress: (part) => {
 					bar.value = part;
 				},

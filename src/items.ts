@@ -80,6 +80,11 @@ type Row = {
 
 export const OWNER = "owner";
 
+// Older items kept surrounding whitespace. SQLite's default TRIM only removes spaces,
+// so use the same characters as String.trim() in the publishing schema.
+export const ITEM_KIND = `TRIM(i.kind, char(9,10,11,12,13,32,160,5760,
+	8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))`;
+
 /** Which items someone may open, as a JSON list for `IN (SELECT value FROM json_each(?))`. */
 export function mayOpen(viewer: Viewer | typeof OWNER) {
 	const person = viewer === OWNER ? null : viewer.person;
@@ -121,7 +126,7 @@ export async function itemsOf(
 ) {
 	const { results } = await db
 		.prepare(
-			`SELECT i.id AS item_id, i.type, i.slug, i.title, i.kind, i.made_with, i.is_on_sale, i.owner_note,
+			`SELECT i.id AS item_id, i.type, i.slug, i.title, ${ITEM_KIND} AS kind, i.made_with, i.is_on_sale, i.owner_note,
 				i.visibility, v.id, v.key, v.number, v.made, v.about, v.details, v.media,
 				COALESCE(v.options, t.options) AS options, v.picks, v.picks_label, v.changed, v.why,
 				v.is_product_photo, v.product_kind, v.is_held
@@ -180,7 +185,7 @@ export function versionName(item: Item, version: Version) {
 		: name;
 }
 
-const ending = (path: string) => path.slice(path.lastIndexOf("."));
+const ending = (path: string) => `.${path.slice(path.lastIndexOf(".") + 1)}`;
 
 /** Where a version's files are. The end of the address changes with the file, so nobody sees an old one. */
 export function mediaOf(version: Pick<Version, "id" | "media">) {

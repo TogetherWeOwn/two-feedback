@@ -8,6 +8,7 @@ export const VIEW_ANGLE = 30;
 /** Straight up or down, there is no telling which way is north. */
 const STEEPEST = degToRad(89.9);
 const TALL = Math.tan(degToRad(VIEW_ANGLE / 2));
+const NEAR = 0.01;
 /** Thousandths of a second to catch up with a finger, and to glide to another view. */
 const FOLLOW = 45;
 const GLIDE = 130;
@@ -126,9 +127,10 @@ export function makeOrbit(camera, stage, probe, onMove) {
 	}
 
 	/** Moves the camera sideways, so the spot someone holds stays under their finger. */
-	function move(across, down, spot = goal.at) {
+	function move(across, down, spot) {
 		const { front, right, above } = axesOf(goal);
-		const deep = Math.max(placeOf(goal).sub(spot).dot(front), closest());
+		const away = Math.max(goal.away, closest());
+		const deep = spot ? Math.max(placeOf(goal).sub(spot).dot(front), away * NEAR) : away;
 		const step = (2 * deep * TALL) / stage.clientHeight;
 		goal.at.addScaledVector(right, -across * step).addScaledVector(above, down * step);
 		stayNear();
@@ -175,7 +177,7 @@ export function makeOrbit(camera, stage, probe, onMove) {
 	function put() {
 		const { at, away } = now;
 		camera.position.copy(placeOf(now));
-		camera.near = away * 0.01;
+		camera.near = away * NEAR;
 		camera.far = away + at.distanceTo(middle) + radius * 8;
 		camera.lookAt(at);
 		camera.updateProjectionMatrix();
