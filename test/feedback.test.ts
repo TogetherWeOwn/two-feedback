@@ -604,6 +604,40 @@ describe("email updates", () => {
 		expect(world.mails).toHaveLength(before + 2);
 	});
 
+	it.each(["active", "unconfirmed"])(
+		"preserve %s attempts across visibility changes",
+		async (state) => {
+			const { world, sam, announce } = await subscriber();
+			await sam.open(world.linkFor("sam@example.com"));
+			await announce();
+			const before = world.mails.length;
+			const republish = async () => {
+				await world.show("private", ["fish", "lamp"]);
+				await world.show("public", ["fish", "lamp"]);
+				await announce();
+			};
+			if (state === "active") {
+				world.outside.afterMail = async () => {
+					world.outside.afterMail = async () => {};
+					await republish();
+				};
+				await world.tick();
+			} else {
+				await env.DB.prepare(
+					"CREATE TRIGGER lose_result BEFORE UPDATE OF sent_at ON announcements BEGIN SELECT RAISE(ABORT, 'lost result'); END",
+				).run();
+				try {
+					await expect(world.tick()).rejects.toThrow("lost result");
+				} finally {
+					await env.DB.prepare("DROP TRIGGER lose_result").run();
+				}
+				await republish();
+			}
+			await world.tick(24 * 60);
+			expect(world.mails).toHaveLength(before + 1);
+		},
+	);
+
 	it("send a delayed announcement only once across overlapping ticks", async () => {
 		const { world, sam, announce } = await subscriber();
 		await sam.open(world.linkFor("sam@example.com"));

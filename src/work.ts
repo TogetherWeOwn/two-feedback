@@ -104,7 +104,7 @@ export async function announce(db: D1Database, type: string) {
 export async function dropAnnouncements(db: D1Database, type: string) {
 	await db
 		.prepare(
-			`DELETE FROM announcements WHERE type = ?1 AND sent_at IS NULL
+			`DELETE FROM announcements WHERE type = ?1 AND sent_at IS NULL AND error IS NULL
 			AND person_id NOT IN (SELECT p.id FROM people p, types t WHERE t.slug = ?1 AND ${HEARS})`,
 		)
 		.bind(type)
