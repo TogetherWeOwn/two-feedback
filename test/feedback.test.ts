@@ -638,6 +638,36 @@ describe("email updates", () => {
 		},
 	);
 
+	it.each([
+		"UPDATE items SET visibility = 'private'",
+		"UPDATE settings SET value = 'off' WHERE key = 'emails'",
+		"UPDATE people SET updates_at = NULL",
+	])("recheck eligibility before reserving after %s", async (change) => {
+		const { world, sam, announce } = await subscriber();
+		await sam.open(world.linkFor("sam@example.com"));
+		await announce();
+		const before = world.mails.length;
+		const prepare = env.DB.prepare.bind(env.DB);
+		const spy = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+			const statement = prepare(sql);
+			if (sql.includes("FROM announcements a JOIN people")) {
+				const first = statement.first.bind(statement);
+				vi.spyOn(statement, "first").mockImplementationOnce(async () => {
+					const row = await first();
+					await prepare(change).run();
+					return row;
+				});
+			}
+			return statement;
+		});
+		try {
+			await world.tick(24 * 60);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(world.mails).toHaveLength(before);
+	});
+
 	it("send a delayed announcement only once across overlapping ticks", async () => {
 		const { world, sam, announce } = await subscriber();
 		await sam.open(world.linkFor("sam@example.com"));

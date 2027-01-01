@@ -136,9 +136,13 @@ export async function sendAnnouncements(env: Env) {
 		const attempt = `${ATTEMPT} ${crypto.randomUUID()}`;
 		const claim = await env.DB.prepare(
 			`UPDATE announcements SET error = ? WHERE id = ? AND person_id = ? AND type = ?
-			AND created_at = ? AND sent_at IS NULL AND error IS NULL`,
+			AND created_at = ? AND sent_at IS NULL AND error IS NULL
+			AND EXISTS (SELECT 1 FROM settings WHERE key = 'emails' AND value = 'on')
+			AND EXISTS (SELECT 1 FROM people p, types t
+				WHERE p.id = announcements.person_id AND t.slug = announcements.type
+				AND p.email = ? AND p.stop_token = ? AND ${HEARS})`,
 		)
-			.bind(attempt, row.id, row.person_id, row.slug, row.created_at)
+			.bind(attempt, row.id, row.person_id, row.slug, row.created_at, row.email, row.stop_token)
 			.run()
 			.catch(async (cause) => {
 				await env.DB.prepare("UPDATE announcements SET error = NULL WHERE id = ? AND error = ?")
